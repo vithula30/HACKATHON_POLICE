@@ -206,8 +206,32 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
     )
     doc.build(story)
 
-    # 5. SHA-256 Manifest
-    files_to_hash = [raw_json_path, csv_path, xlsx_path, pdf_path]
+    # 5. Section 63 BSA Electronic Evidence Certificate Template (Draft for Legal Review)
+    bsa_path = pkg_dir / "section_63_certificate.txt"
+    bsa_template = (
+        "DRAFT CERTIFICATE UNDER SECTION 63 OF THE BHARATIYA SAKSHYA ADHINIYAM, 2023\n"
+        "(To be reviewed, completed, and signed by authorized legal/technical custodian before court filing)\n"
+        "========================================================================================\n"
+        f"Case Reference      : {case.case_ref}\n"
+        f"Case Title          : {case.title}\n"
+        f"Category            : {case.category}\n"
+        f"Export Time (UTC)   : {export_time}\n"
+        f"Total Messages      : {len(msgs)}\n"
+        f"Total Indicators    : {len(inds)}\n\n"
+        "Part A — Statement of Electronic Record Production:\n"
+        "1. The electronic records exported in original_messages.json were captured by SentinelTrace\n"
+        "   during authorized investigative engagement and stored separately from AI summaries/annotations.\n"
+        "2. Each message is fingerprinted with SHA-256 at ingestion and logged in a hash-chained audit log.\n"
+        "3. File integrity hashes (SHA-256) are recorded in manifest.json and verifiable via verify_package.py.\n\n"
+        "Part B — Custodian / Hash Verification Declaration:\n"
+        "Custodian Name & Designation : ________________________________________\n"
+        "Device / System Identifier   : ________________________________________\n"
+        "Signature & Date             : ________________________________________\n"
+    )
+    bsa_path.write_text(bsa_template, encoding="utf-8")
+
+    # 6. SHA-256 Manifest
+    files_to_hash = [raw_json_path, csv_path, xlsx_path, pdf_path, bsa_path]
     manifest = {
         "case_ref": case.case_ref,
         "export_time_utc": export_time,
@@ -229,5 +253,6 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
         "csv_path": str(csv_path),
         "xlsx_path": str(xlsx_path),
         "pdf_path": str(pdf_path),
+        "bsa_certificate_path": str(bsa_path),
         "manifest": manifest,
     }

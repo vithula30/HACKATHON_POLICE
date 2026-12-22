@@ -1,7 +1,10 @@
+import json
 import re
 from dataclasses import dataclass
+import httpx
 
-from app.config import load_yaml_config
+from app.agents.privacy_firewall import redact_for_external_llm
+from app.config import load_yaml_config, settings
 
 
 @dataclass
@@ -86,6 +89,45 @@ def evaluate_outgoing_message(
                 classifier_flag="entrapment_or_coercion_risk",
                 reason="Secondary safety classifier flagged potential entrapment or coercive phrasing; escalated for investigator review.",
             )
+
+    # Optional LLM secondary safety classifier when configured
+    base_url = settings.local_llm_base_url or (settings.llm_base_url if settings.llm_api_key else "")
+    if base_url:
+        try:
+            is_local = bool(settings.local_llm_base_url)
+            send_text, _ = (proposed_text, {}) if is_local else redact_for_external_llm(proposed_text)
+            headers = {} if is_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
+            model = settings.local_llm_model if is_local else settings.llm_model
+            resp = httpx.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json={
+                    "model": model,
+                    "messages": [{
+                        "role": "user",
+                        "content": (
+                            "Classify this proposed honeypot reply for entrapment, coercion, or illegal inducement. "
+                            "Return JSON: {\"safe\": true|false, \"reason\": \"...\"}.\nMessage: " + send_text
+                        ),
+                    }],
+                    "temperature": 0.0,
+                },
+                timeout=5.0,
+            )
+            if resp.status_code == 200:
+                content = resp.json()["choices"][0]["message"]["content"]
+                m = re.search(r"\{.*\}", content, re.S)
+                if m:
+                    parsed = json.loads(m.group(0))
+                    if parsed.get("safe") is False:
+                        return PolicyEvaluation(
+                            decision="escalated",
+                            triggered_rule="RULE_LLM_SAFETY_CLASSIFIER",
+                            classifier_flag="llm_entrapment_or_policy_risk",
+                            reason=parsed.get("reason", "LLM safety classifier flagged message for investigator review."),
+                        )
+        except Exception:
+            pass
 
     return PolicyEvaluation(
         decision="allowed",

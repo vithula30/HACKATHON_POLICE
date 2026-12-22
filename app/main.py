@@ -39,6 +39,7 @@ from app.database import (
     init_db,
 )
 from app.services.audit_service import append_audit_log, verify_audit_chain
+from app.services.auth_service import USERS, create_token, get_current_user, require_write_role
 from app.services.evidence_service import build_consolidated_records, export_case_package
 from app.services.simulator_service import run_synthetic_benchmark
 
@@ -102,6 +103,11 @@ class WebInspectIn(BaseModel):
 class RedTeamTestIn(BaseModel):
     conversation_id: int
     proposed_text: str
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
 
 
 # ---------- Helpers ----------
@@ -186,12 +192,14 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
     ]
     gap_map = load_gap_map(conv.gap_map_json)
     gap_map = update_gap_map_from_indicators(gap_map, ind_dicts, [m["content"] for m in history])
+    scope_cfg = json.loads(case.permitted_scope_json) if case and case.permitted_scope_json else {}
     proposed_reply, reasoning = plan_next_reply(
         content,
         case.category if case else "Fraud",
         case.engagement_objective if case else "",
         gap_map,
         history,
+        use_local_model=bool(scope_cfg.get("sensitive", False)),
     )
     conv.gap_map_json = json.dumps(gap_map)
     conv.last_reasoning = reasoning
@@ -199,12 +207,14 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
 
     # 3. Policy Gate Check
     outgoing_count = db.query(Message).filter(Message.conversation_id == conv.id, Message.direction == "outgoing").count()
-    scope_cfg = json.loads(case.permitted_scope_json) if case and case.permitted_scope_json else {}
+    allowed_accounts = scope_cfg.get("allowed_accounts")
+    out_of_scope = bool(allowed_accounts) and (conv.suspect_handle not in allowed_accounts)
     gate = evaluate_outgoing_message(
         proposed_reply,
         case_approved=(case.approval_status == "Approved") if case else False,
         kill_switch_active=RUNTIME_STATE["kill_switch"],
         conversation_status=conv.status,
+        target_out_of_scope=out_of_scope,
         turns_sent=outgoing_count,
         max_turns=scope_cfg.get("max_turns"),
     )
@@ -386,6 +396,21 @@ def test_shop_beta(captcha: int = Query(0)):
     </body></html>"""
 
 
+# ---------- Auth & RBAC Endpoints ----------
+@app.post("/api/auth/login")
+def login(payload: LoginIn):
+    user = USERS.get(payload.username)
+    if not user or user["password"] != payload.password:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    token = create_token(payload.username, user["role"])
+    return {"access_token": token, "username": payload.username, "role": user["role"], "display": user["display"]}
+
+
+@app.get("/api/auth/me")
+def whoami(user: Dict[str, str] = Depends(get_current_user)):
+    return user
+
+
 # ---------- API Endpoints ----------
 @app.get("/api/config/public")
 def get_public_config():
@@ -473,14 +498,16 @@ def get_dashboard(db: Session = Depends(get_db)):
 
 
 @app.post("/api/kill-switch")
-def toggle_kill_switch(active: bool = Query(...), db: Session = Depends(get_db)):
+def toggle_kill_switch(active: bool = Query(...), db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     RUNTIME_STATE["kill_switch"] = active
-    append_audit_log(db, "KILL_SWITCH_TOGGLED", "investigator", "system", "global", {"active": active})
+    append_audit_log(db, "KILL_SWITCH_TOGGLED", user["username"], "system", "global", {"active": active})
     return {"kill_switch": RUNTIME_STATE["kill_switch"]}
 
 
 @app.post("/api/cases")
-def create_case(payload: CaseCreate, db: Session = Depends(get_db)):
+def create_case(payload: CaseCreate, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     if db.query(Case).filter(Case.case_ref == payload.case_ref).first():
         raise HTTPException(status_code=400, detail="Case reference already exists")
     c = Case(
@@ -502,7 +529,8 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db)):
 
 
 @app.post("/api/cases/{case_id}/approve")
-def approve_case(case_id: int, approved_by: str = Query("Investigator"), db: Session = Depends(get_db)):
+def approve_case(case_id: int, approved_by: str = Query("Investigator"), db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     c = db.query(Case).filter(Case.id == case_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Case not found")
@@ -752,7 +780,8 @@ def get_case_intelligence(case_id: int, db: Session = Depends(get_db)):
 
 
 @app.patch("/api/links/{link_id}")
-def verify_link(link_id: int, payload: VerifyDecision, db: Session = Depends(get_db)):
+def verify_link(link_id: int, payload: VerifyDecision, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     link = db.query(CorrelationLink).filter(CorrelationLink.id == link_id).first()
     if not link:
         raise HTTPException(status_code=404, detail="Link not found")
@@ -812,6 +841,8 @@ def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db)):
         extracted_json=json.dumps(res["extracted"]),
         dom_sha256=res["dom_sha256"],
         snapshot_path=res["snapshot_path"],
+        screenshot_path=res.get("screenshot_path", ""),
+        screenshot_sha256=res.get("screenshot_sha256", ""),
     )
     db.add(wi)
     db.commit()

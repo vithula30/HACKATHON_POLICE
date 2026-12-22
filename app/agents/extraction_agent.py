@@ -1,9 +1,13 @@
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from typing import List
 from urllib.parse import urlparse
+import httpx
 
-from app.config import load_yaml_config
+from app.agents.privacy_firewall import redact_for_external_llm, unredact_from_llm
+from app.config import load_yaml_config, settings
 
 
 def _agent_cfg():
@@ -61,6 +65,60 @@ def deobfuscate_text(text: str) -> str:
     return result
 
 
+def verify_base58check(addr: str) -> bool:
+    """Verify Base58Check 4-byte double-SHA256 checksum (used by BTC P2PKH/P2SH and TRON TRC20)."""
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    try:
+        num = 0
+        for ch in addr:
+            idx = alphabet.find(ch)
+            if idx == -1:
+                return False
+            num = num * 58 + idx
+        raw = num.to_bytes(25, "big")
+        payload, checksum = raw[:-4], raw[-4:]
+        digest = hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
+        return digest == checksum
+    except Exception:
+        return False
+
+
+def _extract_llm_claims(text: str) -> List[tuple]:
+    """Optional LLM-assisted extraction for unstructured claims behind Privacy Firewall."""
+    base_url = settings.local_llm_base_url or (settings.llm_base_url if settings.llm_api_key else "")
+    if not base_url:
+        return []
+    try:
+        is_local = bool(settings.local_llm_base_url)
+        send_text, mapping = (text, {}) if is_local else redact_for_external_llm(text)
+        headers = {} if is_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
+        model = settings.local_llm_model if is_local else settings.llm_model
+        prompt = (
+            "Extract any claimed person names, organisations, locations, or advertised schemes from this message. "
+            "Return JSON list of objects: [{\"type\": \"name_alias|location|organisation|product_scheme\", \"value\": \"...\"}].\n"
+            f"Message: {send_text}"
+        )
+        resp = httpx.post(
+            f"{base_url.rstrip('/')}/chat/completions",
+            headers=headers,
+            json={"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.1},
+            timeout=6.0,
+        )
+        if resp.status_code == 200:
+            content = resp.json()["choices"][0]["message"]["content"]
+            m = re.search(r"\[.*\]", content, re.S)
+            if m:
+                parsed = json.loads(m.group(0))
+                out = []
+                for obj in parsed:
+                    t = obj.get("type", "")
+                    v = unredact_from_llm(str(obj.get("value", "")), mapping).strip()
+                    if t in ("name_alias", "location", "organisation", "product_scheme") and v:
+                        out.append((t, v))
+                return out
+    except Exception:
+        pass
+    return []
 def normalize_phone_e164(raw: str) -> str:
     digits = re.sub(r"\D", "", raw)
     cc_digits = re.sub(r"\D", "", DEFAULT_COUNTRY_CODE)
@@ -130,16 +188,19 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
             if not (len(num) == 10 and num[0] in "6789"):
                 add_item("bank_account", num, num, "directly_observed", "bank_acct_length_valid", 0.88)
 
-    # 5. Cryptocurrency wallets (BTC, ETH/ERC20, TRC20)
+    # 5. Cryptocurrency wallets (BTC, ETH/ERC20, TRC20 with Base58Check verification)
     for m in re.finditer(r"\b(0x[a-fA-F0-9]{40})\b", text):
         addr = m.group(1)
-        add_item("crypto_wallet", addr, addr.lower(), "directly_observed", "evm_checksum_len_valid", 0.94)
+        add_item("crypto_wallet", addr, addr.lower(), "directly_observed", "evm_format_valid", 0.94)
     for m in re.finditer(r"\b(T[A-Za-z1-9]{33})\b", text):
         addr = m.group(1)
-        add_item("crypto_wallet", addr, addr, "directly_observed", "trc20_format_valid", 0.92)
+        chk = verify_base58check(addr)
+        add_item("crypto_wallet", addr, addr, "directly_observed", "trc20_checksum_valid" if chk else "trc20_format_valid", 0.98 if chk else 0.90)
     for m in re.finditer(r"\b(bc1[a-z0-9]{25,39}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b", text):
         addr = m.group(1)
-        add_item("crypto_wallet", addr, addr, "directly_observed", "btc_format_valid", 0.91)
+        chk = verify_base58check(addr) if addr[0] in "13" else False
+        vstatus = "btc_checksum_valid" if chk else "btc_format_valid"
+        add_item("crypto_wallet", addr, addr, "directly_observed", vstatus, 0.98 if chk else 0.90)
 
     # 6. URLs and Domains
     for m in re.finditer(r"https?://[^\s<>\"']+", deobf, re.I):
@@ -189,5 +250,10 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
             "code_mixed_heuristic",
             0.84,
         )
+
+    # 10. Optional LLM-assisted extraction for unstructured claims
+    for itype, val in _extract_llm_claims(text):
+        cls = "ai_inference" if itype == "product_scheme" else "unverified_claim"
+        add_item(itype, val, val.title() if itype in ("name_alias", "location") else val, cls, "llm_assisted_hybrid", 0.78)
 
     return items

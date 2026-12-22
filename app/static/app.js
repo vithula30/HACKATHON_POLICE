@@ -9,6 +9,7 @@ const state = {
   evidence: null,
   simResult: null,
   webResult: null,
+  role: "investigator",
 };
 
 const SCREEN_META = {
@@ -41,7 +42,7 @@ function toast(msg) {
 
 async function api(url, opts = {}) {
   const res = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Role": state.role },
     ...opts,
   });
   if (!res.ok) {
@@ -57,7 +58,7 @@ function badge(text, type = "blue") {
 
 function statusBadge(s) {
   if (["Connected", "Approved", "Active", "allowed", "Accepted", "Success"].includes(s)) return badge(s, "green");
-  if (["Pending", "Pending Approval", "Paused", "escalated", "Restricted"].includes(s)) return badge(s, "amber");
+  if (["Pending", "Pending Approval", "Paused", "escalated", "Restricted", "Needs Review"].includes(s)) return badge(s, "amber");
   return badge(s, "red");
 }
 
@@ -166,7 +167,13 @@ function renderCases(el) {
           </select>
         </div>
         <div class="form-row"><label>Engagement Objective</label><input id="c-obj" class="input" value="Gather verifiable UPI/bank, phone, and website clues within approved scope." /></div>
+        <div class="form-row"><label>Known Identifiers (comma-separated phones, URLs, emails, handles)</label><input id="c-known" class="input" placeholder="+919876543210, https://shop.example.com, @seller" /></div>
+        <div class="form-row"><label>Prior Intelligence References</label><input id="c-intel" class="input" placeholder="INTEL-2026-01, FIR-402" /></div>
         <div class="form-row"><label>Background Notes</label><textarea id="c-notes" rows="3" placeholder="Complaint summary & prior intel references..."></textarea></div>
+        <div class="form-row" style="flex-direction:row;align-items:center;gap:8px;">
+          <input type="checkbox" id="c-sensitive" style="width:auto;" />
+          <label for="c-sensitive" style="margin:0;">Sensitive Case (prefer Local LLM if configured)</label>
+        </div>
         <button class="btn btn-primary" onclick="createCase()">Create Case</button>
       </div>
       <div class="card">
@@ -231,6 +238,7 @@ function renderPlatforms(el) {
         <div class="why-box" style="margin-top:10px;">
           <div><strong>Status:</strong> ${statusBadge(state.webResult.status)} | <strong>Layout Adapted (Self-Healed):</strong> ${state.webResult.layout_adapted ? badge("YES — Re-mapped after DOM change", "green") : badge("Initial/Unchanged", "blue")}</div>
           <div class="muted" style="margin-top:4px;">DOM SHA-256: <code>${state.webResult.dom_sha256}</code> | Fingerprint: <code>${state.webResult.site_fingerprint}</code></div>
+          <div class="muted" style="margin-top:2px;">Screenshot SHA-256: <code>${state.webResult.screenshot_sha256 || "N/A"}</code></div>
           <pre style="margin-top:8px;white-space:pre-wrap;font-size:0.78rem;">${JSON.stringify(state.webResult.extracted, null, 2)}</pre>
         </div>
       ` : ""}
@@ -390,6 +398,7 @@ async function renderIntelligence(el) {
             <div class="why-box" style="margin-bottom:10px;"><strong>Plausible Innocent Explanation:</strong> ${escapeHtml(l.innocent_explanation)}</div>
             <div style="display:flex;gap:8px;">
               <button class="btn btn-primary btn-sm" onclick="verifyLink(${l.id}, 'Accepted')">Accept Link</button>
+              <button class="btn btn-secondary btn-sm" onclick="verifyLink(${l.id}, 'Needs Review')">Needs Review</button>
               <button class="btn btn-danger btn-sm" onclick="verifyLink(${l.id}, 'Rejected')">Reject Link</button>
             </div>
           </div>
@@ -488,7 +497,7 @@ async function renderReports(el) {
         <span>Evidence Package Export (PDF, CSV, XLSX + SHA-256 Manifest)</span>
         <button class="btn btn-primary" onclick="exportPackage(${state.activeCaseId})">Generate & Download Evidence ZIP</button>
       </div>
-      <div id="export-result" class="muted">Click generate to build tamper-evident PDF, CSV, XLSX, original_messages.json, and manifest.json.</div>
+      <div id="export-result" class="muted">Click generate to build tamper-evident PDF, CSV, XLSX, original_messages.json, section_63_certificate.txt, and manifest.json.</div>
     </div>
 
     <div class="card">
@@ -525,6 +534,7 @@ async function renderReports(el) {
 window.openConv = (id) => { state.activeConvId = id; switchScreen("workspace"); };
 window.createCase = async () => {
   try {
+    const knownRaw = (document.getElementById("c-known")?.value || "").split(",").map(s => s.trim()).filter(Boolean);
     const res = await api("/api/cases", {
       method: "POST",
       body: JSON.stringify({
@@ -532,7 +542,10 @@ window.createCase = async () => {
         title: document.getElementById("c-title").value,
         category: document.getElementById("c-cat").value,
         engagement_objective: document.getElementById("c-obj").value,
+        known_identifiers: { entries: knownRaw },
+        prior_intel_refs: document.getElementById("c-intel")?.value || "",
         background_notes: document.getElementById("c-notes").value,
+        permitted_scope: { outbound_allowed: true, max_turns: 20, sensitive: Boolean(document.getElementById("c-sensitive")?.checked) },
       }),
     });
     state.activeCaseId = res.id;
@@ -592,6 +605,10 @@ function switchScreen(name) {
   render();
 }
 
+document.getElementById("role-select")?.addEventListener("change", (e) => {
+  state.role = e.target.value;
+  toast(`Switched role to ${state.role}`);
+});
 document.getElementById("nav-list").addEventListener("click", (e) => {
   if (e.target.dataset.screen) switchScreen(e.target.dataset.screen);
 });

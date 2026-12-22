@@ -95,11 +95,15 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
             db.add(link)
             created_links.append(link)
 
-    # Tier 3: Weak narrative similarity across conversations in the case
+    # Tier 3: Weak narrative similarity across conversations (same-case and cross-case)
     case_convs = [c for c in conv_map.values() if c.case_id == case_id]
-    for i in range(len(case_convs)):
-        for j in range(i + 1, len(case_convs)):
-            c1, c2 = case_convs[i], case_convs[j]
+    all_convs = list(conv_map.values())
+    for c1 in case_convs:
+        for c2 in all_convs:
+            if c1.id == c2.id:
+                continue
+            if c2.case_id == case_id and c1.id > c2.id:
+                continue
             txt1 = " ".join(m.content for m in msg_map.values() if m.conversation_id == c1.id and m.direction == "incoming")
             txt2 = " ".join(m.content for m in msg_map.values() if m.conversation_id == c2.id and m.direction == "incoming")
             if len(txt1) < 25 or len(txt2) < 25:
@@ -107,7 +111,7 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
             score = fuzz.token_set_ratio(txt1, txt2)
             if score >= TIER3_THRESHOLD:
                 shared = f"narrative_similarity ({score:.0f}%)"
-                key = (c1.id, c2.id, "Tier 3", shared)
+                key = (min(c1.id, c2.id), max(c1.id, c2.id), "Tier 3", shared)
                 if key in existing_keys:
                     continue
                 existing_keys.add(key)

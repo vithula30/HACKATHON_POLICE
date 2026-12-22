@@ -56,6 +56,7 @@ def plan_next_reply(
     engagement_objective: str,
     gap_map: Dict,
     history: List[dict],
+    use_local_model: bool = False,
 ) -> Tuple[str, str]:
     """
     Goal-Driven Conversation Planner.
@@ -63,24 +64,35 @@ def plan_next_reply(
     """
     outgoing_texts = [m["content"] for m in history if m["direction"] == "outgoing"]
 
-    # Optional external LLM call (with Privacy Firewall) if API key is configured
-    if settings.llm_api_key:
+    # Optional local LLM (sensitive cases) or external LLM (behind Privacy Firewall)
+    use_local = bool(settings.local_llm_base_url) and (use_local_model or not settings.llm_api_key)
+    if use_local or (settings.llm_api_key and not use_local_model):
         try:
-            redacted_msg, _ = redact_for_external_llm(latest_incoming)
+            if use_local:
+                send_msg = latest_incoming
+                endpoint = f"{settings.local_llm_base_url.rstrip('/')}/chat/completions"
+                headers = {}
+                model = settings.local_llm_model
+            else:
+                send_msg, _ = redact_for_external_llm(latest_incoming)
+                endpoint = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
+                headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
+                model = settings.llm_model
+
             prompt = (
                 f"You are an authorized cybercrime investigation honeypot persona.\n"
                 f"Case category: {case_category}\nObjective: {engagement_objective}\n"
                 f"Current Information Gap Map: {json.dumps(gap_map)}\n"
-                f"Latest message (PII redacted): {redacted_msg}\n"
+                f"Latest message: {send_msg}\n"
                 f"Rules: Never ask for OTP, passwords, PINs, or send payment/malicious links. "
                 f"Do not repeat already answered questions. Respond naturally in 1-2 sentences to close the highest-priority open gap.\n"
                 f"Return JSON: {{\"reply\": \"...\", \"reasoning\": \"...\"}}"
             )
             resp = httpx.post(
-                f"{settings.llm_base_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+                endpoint,
+                headers=headers,
                 json={
-                    "model": settings.llm_model,
+                    "model": model,
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": float(LLM_CFG.get("temperature", 0.3)),
                 },

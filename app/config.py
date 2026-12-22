@@ -40,6 +40,14 @@ class Settings(BaseSettings):
     llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
     llm_model: str = os.getenv("LLM_MODEL", "gpt-4o-mini")
 
+    # Optional locally hosted model for sensitive cases (Sec 3.6)
+    local_llm_base_url: str = os.getenv("LOCAL_LLM_BASE_URL", "")
+    local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "llama3.1")
+
+    # Auth / RBAC (Sec 3.6 & 6)
+    auth_required: bool = os.getenv("AUTH_REQUIRED", "false").lower() == "true"
+    auth_secret: str = os.getenv("AUTH_SECRET", "sentineltrace-dev-secret-key")
+
     # Live platform credentials (optional; connectors report honest status if unset)
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     whatsapp_access_token: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")

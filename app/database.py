@@ -173,6 +173,8 @@ class WebInteraction(Base):
     extracted_json = Column(Text, default="{}")
     dom_sha256 = Column(String(64), nullable=False)
     snapshot_path = Column(String(300), default="")
+    screenshot_path = Column(String(300), default="")
+    screenshot_sha256 = Column(String(64), default="")
     created_at = Column(DateTime, default=utcnow)
 
 
@@ -201,3 +203,11 @@ def get_db():
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+    # Lightweight migration for new columns on existing SQLite DBs
+    with engine.connect() as conn:
+        cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(web_interactions)").fetchall()]
+        if "screenshot_path" not in cols:
+            conn.exec_driver_sql("ALTER TABLE web_interactions ADD COLUMN screenshot_path VARCHAR(300) DEFAULT ''")
+        if "screenshot_sha256" not in cols:
+            conn.exec_driver_sql("ALTER TABLE web_interactions ADD COLUMN screenshot_sha256 VARCHAR(64) DEFAULT ''")
+        conn.commit()
