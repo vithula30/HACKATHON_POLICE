@@ -18,7 +18,7 @@ class WhatsAppConnector(PlatformConnector):
     ):
         self.access_token = (access_token if access_token is not None else settings.whatsapp_access_token).strip()
         self.phone_number_id = (phone_number_id if phone_number_id is not None else settings.whatsapp_phone_number_id).strip()
-        self.graph_base = _WA_CFG.get("graph_api_base_url", "https://graph.facebook.com/v19.0").rstrip("/")
+        self.graph_base = (settings.whatsapp_graph_api_base_url or _WA_CFG.get("graph_api_base_url", "https://graph.facebook.com/v19.0")).rstrip("/")
         self.timeout = float(_WA_CFG.get("timeout_seconds", 8.0))
 
     def authenticate(self) -> ConnectorStatus:

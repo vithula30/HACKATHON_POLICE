@@ -13,7 +13,7 @@ class TelegramConnector(PlatformConnector):
 
     def __init__(self, bot_token: Optional[str] = None):
         self.bot_token = (bot_token if bot_token is not None else settings.telegram_bot_token).strip()
-        api_base = _TG_CFG.get("api_base_url", "https://api.telegram.org").rstrip("/")
+        api_base = (settings.telegram_api_base_url or _TG_CFG.get("api_base_url", "https://api.telegram.org")).rstrip("/")
         self.timeout = float(_TG_CFG.get("timeout_seconds", 8.0))
         self.base_url = f"{api_base}/bot{self.bot_token}" if self.bot_token else ""
 

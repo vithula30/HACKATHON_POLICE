@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 from app.agents.extraction_agent import extract_indicators, verify_base58check
 from app.agents.privacy_firewall import redact_for_external_llm, unredact_from_llm
+from app.config import settings
 from app.connectors.web_agent import analyze_ecommerce_page
 from app.main import app
 from scripts.verify_package import verify_package
@@ -42,9 +43,13 @@ def test_web_agent_captures_hashed_screenshot_and_a11y_tree():
     assert len(res["extracted"]["accessibility_tree_sample"]) >= 1
 
 
-def test_rbac_auth_scope_boundary_and_bsa_certificate_export():
+def test_rbac_auth_scope_boundary_and_bsa_certificate_export(monkeypatch):
+    # Ensure test credentials are available via settings even if .env is absent in CI
+    monkeypatch.setattr(settings, "auth_viewer_password", settings.auth_viewer_password or "test-viewer-pw")
+    monkeypatch.setattr(settings, "auth_investigator_password", settings.auth_investigator_password or "test-inv-pw")
+
     # 1. Login as viewer -> blocked on write
-    login_v = client.post("/api/auth/login", json={"username": "viewer", "password": "sentinel-viewer"})
+    login_v = client.post("/api/auth/login", json={"username": "viewer", "password": settings.auth_viewer_password})
     assert login_v.status_code == 200
     v_token = login_v.json()["access_token"]
     blocked = client.post(
@@ -55,7 +60,7 @@ def test_rbac_auth_scope_boundary_and_bsa_certificate_export():
     assert blocked.status_code == 403
 
     # 2. Login as investigator -> create case with strict allowed_accounts scope
-    login_i = client.post("/api/auth/login", json={"username": "investigator", "password": "sentinel-investigator"})
+    login_i = client.post("/api/auth/login", json={"username": "investigator", "password": settings.auth_investigator_password})
     assert login_i.status_code == 200
     i_token = login_i.json()["access_token"]
     headers = {"Authorization": f"Bearer {i_token}"}

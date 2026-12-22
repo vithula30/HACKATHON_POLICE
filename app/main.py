@@ -39,7 +39,7 @@ from app.database import (
     init_db,
 )
 from app.services.audit_service import append_audit_log, verify_audit_chain
-from app.services.auth_service import USERS, create_token, get_current_user, require_write_role
+from app.services.auth_service import USERS, create_token, get_current_user, get_user_password, require_write_role
 from app.services.evidence_service import build_consolidated_records, export_case_package
 from app.services.simulator_service import run_synthetic_benchmark
 
@@ -400,7 +400,8 @@ def test_shop_beta(captcha: int = Query(0)):
 @app.post("/api/auth/login")
 def login(payload: LoginIn):
     user = USERS.get(payload.username)
-    if not user or user["password"] != payload.password:
+    expected_pw = get_user_password(payload.username)
+    if not user or not expected_pw or expected_pw != payload.password:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     token = create_token(payload.username, user["role"])
     return {"access_token": token, "username": payload.username, "role": user["role"], "display": user["display"]}
@@ -952,7 +953,7 @@ def verify_whatsapp_webhook(
     hub_verify_token: str = Query("", alias="hub.verify_token"),
     hub_challenge: str = Query("", alias="hub.challenge"),
 ):
-    if hub_mode == "subscribe" and hub_verify_token == settings.whatsapp_verify_token:
+    if settings.whatsapp_verify_token and hub_mode == "subscribe" and hub_verify_token == settings.whatsapp_verify_token:
         return HTMLResponse(content=hub_challenge, status_code=200)
     raise HTTPException(status_code=403, detail="Verification failed")
 

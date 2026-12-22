@@ -1,4 +1,5 @@
 import os
+import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict
@@ -44,15 +45,20 @@ class Settings(BaseSettings):
     local_llm_base_url: str = os.getenv("LOCAL_LLM_BASE_URL", "")
     local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "llama3.1")
 
-    # Auth / RBAC (Sec 3.6 & 6)
+    # Auth / RBAC (Sec 3.6 & 6) — configure secrets & passwords in .env
     auth_required: bool = os.getenv("AUTH_REQUIRED", "false").lower() == "true"
-    auth_secret: str = os.getenv("AUTH_SECRET", "sentineltrace-dev-secret-key")
+    auth_secret: str = os.getenv("AUTH_SECRET", "") or secrets.token_hex(32)
+    auth_investigator_password: str = os.getenv("AUTH_INVESTIGATOR_PASSWORD", "")
+    auth_supervisor_password: str = os.getenv("AUTH_SUPERVISOR_PASSWORD", "")
+    auth_viewer_password: str = os.getenv("AUTH_VIEWER_PASSWORD", "")
 
-    # Live platform credentials (optional; connectors report honest status if unset)
+    # Live platform credentials & endpoints (configure in .env; connectors report honest status if unset)
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    telegram_api_base_url: str = os.getenv("TELEGRAM_API_BASE_URL", "")
     whatsapp_access_token: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
     whatsapp_phone_number_id: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
-    whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "sentinel_verify_token")
+    whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+    whatsapp_graph_api_base_url: str = os.getenv("WHATSAPP_GRAPH_API_BASE_URL", "")
 
     global_kill_switch: bool = False
 

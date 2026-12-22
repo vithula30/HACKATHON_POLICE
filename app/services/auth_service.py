@@ -9,10 +9,18 @@ from fastapi import Header, HTTPException
 from app.config import settings
 
 USERS = {
-    "investigator": {"password": "sentinel-investigator", "role": "investigator", "display": "Inspector R. Sharma"},
-    "supervisor": {"password": "sentinel-supervisor", "role": "supervisor", "display": "ACP V. Nair"},
-    "viewer": {"password": "sentinel-viewer", "role": "viewer", "display": "Audit Observer"},
+    "investigator": {"role": "investigator", "display": "Inspector R. Sharma"},
+    "supervisor": {"role": "supervisor", "display": "ACP V. Nair"},
+    "viewer": {"role": "viewer", "display": "Audit Observer"},
 }
+
+
+def get_user_password(username: str) -> str:
+    return {
+        "investigator": settings.auth_investigator_password,
+        "supervisor": settings.auth_supervisor_password,
+        "viewer": settings.auth_viewer_password,
+    }.get(username, "")
 
 
 def create_token(username: str, role: str) -> str:
