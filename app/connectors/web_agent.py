@@ -55,7 +55,11 @@ class SemanticDOMParser(HTMLParser):
 SITE_FINGERPRINTS: Dict[str, str] = {}
 
 
-def analyze_ecommerce_page(url: str, html_override: Optional[str] = None) -> Dict:
+def analyze_ecommerce_page(
+    url: str,
+    html_override: Optional[str] = None,
+    prev_fingerprint: Optional[str] = None,
+) -> Dict:
     """
     Adaptive website analyzer:
     - Fetches approved URL (or uses provided HTML for unit tests)
@@ -130,8 +134,8 @@ def analyze_ecommerce_page(url: str, html_override: Optional[str] = None) -> Dic
     new_fp = hashlib.sha256(skeleton.encode("utf-8")).hexdigest()[:16]
     site_key = urlparse(url).path or urlparse(url).netloc
 
-    prev_fp = SITE_FINGERPRINTS.get(site_key)
-    layout_adapted = prev_fp is not None and prev_fp != new_fp
+    stored_fp = prev_fingerprint if prev_fingerprint is not None else SITE_FINGERPRINTS.get(site_key)
+    layout_adapted = stored_fp is not None and stored_fp != new_fp
     SITE_FINGERPRINTS[site_key] = new_fp
 
     return {

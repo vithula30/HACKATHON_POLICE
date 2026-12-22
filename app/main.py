@@ -224,9 +224,16 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
         delivery_status = "delivered"
         err = ""
         ext_id = ""
-        # Attempt real Telegram/WhatsApp send if live & numeric chat_id
+        # Attempt real Telegram/WhatsApp send if live credentials are configured
         if conv.platform == "Telegram" and settings.telegram_bot_token and conv.suspect_handle.lstrip("-").isdigit():
             res = TelegramConnector().send_message(conv.suspect_handle, proposed_reply)
+            if res.get("ok"):
+                ext_id = res.get("external_msg_id", "")
+            else:
+                delivery_status = "failed"
+                err = res.get("error", "")
+        elif conv.platform == "WhatsApp" and settings.whatsapp_access_token and settings.whatsapp_phone_number_id and conv.suspect_handle.lstrip("+").isdigit():
+            res = WhatsAppConnector().send_message(conv.suspect_handle, proposed_reply)
             if res.get("ok"):
                 ext_id = res.get("external_msg_id", "")
             else:
@@ -778,8 +785,21 @@ def update_profile_remarks(profile_id: int, payload: RemarksUpdate, db: Session 
 
 @app.post("/api/web-agent/inspect")
 def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db)):
+    from urllib.parse import urlparse
+    site_path = urlparse(payload.url).path
+    prev_wi = (
+        db.query(WebInteraction)
+        .filter(WebInteraction.url.contains(site_path), WebInteraction.status == "Success")
+        .order_by(WebInteraction.id.desc())
+        .first()
+        if site_path
+        else None
+    )
     try:
-        res = analyze_ecommerce_page(payload.url)
+        res = analyze_ecommerce_page(
+            payload.url,
+            prev_fingerprint=prev_wi.site_fingerprint if prev_wi else None,
+        )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to fetch website: {exc}")
 
@@ -848,10 +868,11 @@ def export_case(case_id: int, db: Session = Depends(get_db)):
 @app.get("/api/exports/{filename}")
 def download_export(filename: str):
     from app.config import EXPORT_DIR
-    path = EXPORT_DIR / filename
-    if not path.exists():
+    safe_name = Path(filename).name
+    path = (EXPORT_DIR / safe_name).resolve()
+    if path.parent != EXPORT_DIR.resolve() or not path.exists():
         raise HTTPException(status_code=404, detail="Export file not found")
-    return FileResponse(str(path), filename=filename)
+    return FileResponse(str(path), filename=safe_name)
 
 
 @app.post("/api/simulator/run")
@@ -888,7 +909,7 @@ def poll_telegram(case_id: int = Query(1), db: Session = Depends(get_db)):
             db.add(cv)
             db.commit()
             db.refresh(cv)
-        if not db.query(Message).filter(Message.external_msg_id == upd["external_msg_id"]).first():
+        if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == upd["external_msg_id"]).first():
             process_incoming_pipeline(db, cv, upd["text"], upd["sender_handle"], upd["external_msg_id"])
             processed += 1
     return {"updates_received": len(updates), "processed": processed}
@@ -936,6 +957,9 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
                     db.add(cv)
                     db.commit()
                     db.refresh(cv)
-                process_incoming_pipeline(db, cv, text, sender, msg.get("id", ""))
+                ext_id = msg.get("id", "")
+                if ext_id and db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == ext_id).first():
+                    continue
+                process_incoming_pipeline(db, cv, text, sender, ext_id)
                 processed += 1
     return {"processed": processed}

@@ -32,7 +32,7 @@ class TelegramConnector(PlatformConnector):
                 last_error="Missing TELEGRAM_BOT_TOKEN",
             )
         try:
-            resp = httpx.get(f"{self.base_url}/getMe", timeout=6.0)
+            resp = httpx.get(f"{self.base_url}/getMe", timeout=self.timeout)
             data = resp.json()
             if resp.status_code == 200 and data.get("ok"):
                 username = data["result"].get("username", "telegram_bot")
@@ -70,7 +70,7 @@ class TelegramConnector(PlatformConnector):
         params = {"timeout": 1}
         if offset is not None:
             params["offset"] = offset
-        resp = httpx.get(f"{self.base_url}/getUpdates", params=params, timeout=8.0)
+        resp = httpx.get(f"{self.base_url}/getUpdates", params=params, timeout=self.timeout)
         data = resp.json()
         if not data.get("ok"):
             return []
@@ -98,7 +98,7 @@ class TelegramConnector(PlatformConnector):
         resp = httpx.post(
             f"{self.base_url}/sendMessage",
             json={"chat_id": recipient_id, "text": text},
-            timeout=8.0,
+            timeout=self.timeout,
         )
         data = resp.json()
         if resp.status_code == 200 and data.get("ok"):

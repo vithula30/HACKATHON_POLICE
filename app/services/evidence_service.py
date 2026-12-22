@@ -5,6 +5,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
+from xml.sax.saxutils import escape as xml_escape
 import openpyxl
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
@@ -54,7 +55,7 @@ def build_consolidated_records(db: Session, case_id: int) -> List[Dict[str, Any]
         conn = conns.get(conv.platform)
 
         conv_links = [
-            f"{l.tier} -> {l.target_account} ({l.shared_indicator}) [{l.human_status}]"
+            f"{l.tier} -> {l.target_account if l.source_conversation_id == conv.id else l.source_account} ({l.shared_indicator}) [{l.human_status}]"
             for l in links
             if l.source_conversation_id == conv.id or l.target_conversation_id == conv.id
         ]
@@ -166,10 +167,13 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
     doc = SimpleDocTemplate(str(pdf_path), pagesize=A4)
     styles = getSampleStyleSheet()
     story = [
-        Paragraph(f"<b>Cybercrime Investigation Evidence Report — {case.case_ref}</b>", styles["Title"]),
+        Paragraph(f"<b>Cybercrime Investigation Evidence Report — {xml_escape(case.case_ref)}</b>", styles["Title"]),
         Spacer(1, 8),
-        Paragraph(f"<b>Title:</b> {case.title} | <b>Category:</b> {case.category} | <b>Approval:</b> {case.approval_status}", styles["Normal"]),
-        Paragraph(f"<b>Export Timestamp (UTC):</b> {export_time}", styles["Normal"]),
+        Paragraph(
+            f"<b>Title:</b> {xml_escape(case.title)} | <b>Category:</b> {xml_escape(case.category)} | <b>Approval:</b> {xml_escape(case.approval_status)}",
+            styles["Normal"],
+        ),
+        Paragraph(f"<b>Export Timestamp (UTC):</b> {xml_escape(export_time)}", styles["Normal"]),
         Spacer(1, 12),
         Paragraph("<b>1. Extracted Investigative Identifiers (Source-Linked)</b>", styles["Heading2"]),
     ]

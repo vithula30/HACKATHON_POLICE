@@ -105,7 +105,11 @@ def plan_next_reply(
             )
 
     # Adaptive reaction to unexpected payment demand / urgency
-    if re.search(r"\b(pay|upi|fee|deposit|advance|paise|pannu|transfer|account)\b", lower) and not gap_map["payment_identifier"]["filled"]:
+    if (
+        re.search(r"\b(pay|upi|fee|deposit|advance|paise|pannu|transfer|account)\b", lower)
+        and not gap_map["payment_identifier"]["filled"]
+        and not _already_asked(outgoing_texts, ["upi", "payment details", "bank account"])
+    ):
         return (
             "I can proceed once I verify the payment details—could you share the exact UPI ID or bank account and IFSC where the amount should go?",
             "Suspect raised payment/fee urgency while `payment_identifier` gap is still open; asking directly closes the highest-priority investigative gap.",

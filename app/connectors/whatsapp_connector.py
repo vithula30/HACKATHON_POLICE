@@ -37,9 +37,9 @@ class WhatsAppConnector(PlatformConnector):
             )
         try:
             resp = httpx.get(
-                f"https://graph.facebook.com/v19.0/{self.phone_number_id}",
+                f"{self.graph_base}/{self.phone_number_id}",
                 headers={"Authorization": f"Bearer {self.access_token}"},
-                timeout=6.0,
+                timeout=self.timeout,
             )
             data = resp.json()
             if resp.status_code == 200:
@@ -80,7 +80,7 @@ class WhatsAppConnector(PlatformConnector):
         if not self.access_token or not self.phone_number_id:
             return {"ok": False, "error": "Missing WhatsApp Cloud API credentials"}
         resp = httpx.post(
-            f"https://graph.facebook.com/v19.0/{self.phone_number_id}/messages",
+            f"{self.graph_base}/{self.phone_number_id}/messages",
             headers={"Authorization": f"Bearer {self.access_token}"},
             json={
                 "messaging_product": "whatsapp",
@@ -88,7 +88,7 @@ class WhatsAppConnector(PlatformConnector):
                 "type": "text",
                 "text": {"body": text},
             },
-            timeout=8.0,
+            timeout=self.timeout,
         )
         data = resp.json()
         if resp.status_code in (200, 201) and data.get("messages"):

@@ -26,8 +26,8 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
 
     existing_keys = {
         (
-            link.source_conversation_id,
-            link.target_conversation_id,
+            min(link.source_conversation_id, link.target_conversation_id),
+            max(link.source_conversation_id, link.target_conversation_id),
             link.tier,
             link.shared_indicator,
         )
@@ -43,12 +43,14 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
 
     created_links: List[CorrelationLink] = []
 
-    # Tier 1 & Tier 2: Indicator matching across different conversations
+    # Tier 1 & Tier 2: Indicator matching across different conversations (same-case and cross-case)
     for ind in case_indicators:
         if ind.indicator_type in ("name_alias", "location", "product_scheme"):
             continue
         for other in all_other_indicators:
-            if ind.conversation_id >= other.conversation_id:
+            if ind.conversation_id == other.conversation_id:
+                continue
+            if other.case_id == case_id and ind.conversation_id > other.conversation_id:
                 continue
             if ind.indicator_type != other.indicator_type:
                 continue
@@ -62,7 +64,7 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
 
             tier = "Tier 2" if ind.indicator_type in ("domain", "url", "ifsc") else "Tier 1"
             shared = f"{ind.indicator_type}: {ind.normalized_value}"
-            key = (src_conv.id, tgt_conv.id, tier, shared)
+            key = (min(src_conv.id, tgt_conv.id), max(src_conv.id, tgt_conv.id), tier, shared)
             if key in existing_keys:
                 continue
             existing_keys.add(key)

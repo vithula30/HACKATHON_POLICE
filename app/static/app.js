@@ -23,6 +23,15 @@ const SCREEN_META = {
   reports: ["Reports, 17-Field Export & Simulator", "PS Section C consolidated table, PDF/CSV/XLSX export, and synthetic benchmark"],
 };
 
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function toast(msg) {
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -167,8 +176,8 @@ function renderCases(el) {
           <tbody>
             ${state.dashboard.cases.map(c => `
               <tr>
-                <td><code>${c.case_ref}</code></td>
-                <td>${c.title}<div class="muted">${c.category}</div></td>
+                <td><code>${escapeHtml(c.case_ref)}</code></td>
+                <td>${escapeHtml(c.title)}<div class="muted">${escapeHtml(c.category)}</div></td>
                 <td>${statusBadge(c.approval_status)}</td>
                 <td>
                   ${c.approval_status !== "Approved" ? `<button class="btn btn-primary btn-sm" onclick="approveCase(${c.id})">Approve Scope</button>` : `<span class="muted">Authorized</span>`}
@@ -260,21 +269,21 @@ async function renderWorkspace(el) {
         <div class="chat-box">
           ${d.messages.map(m => `
             <div class="msg ${m.direction}">
-              <div class="msg-meta">#${m.id} • ${m.sender} • ${m.timestamp.slice(11, 19)} • sha256:${m.sha256_hash.slice(0, 8)}</div>
-              <div>${m.content}</div>
+              <div class="msg-meta">#${m.id} • ${escapeHtml(m.sender)} • ${m.timestamp.slice(11, 19)} • sha256:${m.sha256_hash.slice(0, 8)}</div>
+              <div>${escapeHtml(m.content)}</div>
             </div>
           `).join("")}
         </div>
         <div class="why-box" style="margin-top:10px;">
           <strong>"Why this question?" Planner Reasoning:</strong><br/>
-          ${cv.last_reasoning || "Awaiting next incoming message."}
+          ${escapeHtml(cv.last_reasoning || "Awaiting next incoming message.")}
         </div>
         <div style="margin-top:12px;display:flex;gap:8px;">
           <input id="sim-incoming" class="input" placeholder="Simulate incoming suspect message (e.g. Pay Rs 500 to test@ybl or call 9 8 7 6 5 4 3 2 1 0)..." />
           <button class="btn btn-primary" onclick="sendSimIncoming(${cv.id})">Receive</button>
         </div>
         <div style="margin-top:8px;display:flex;gap:8px;">
-          <input id="manual-reply" class="input" placeholder="Manual Investigator Takeover reply..." value="${cv.pending_draft || ""}" />
+          <input id="manual-reply" class="input" placeholder="Manual Investigator Takeover reply..." value="${escapeHtml(cv.pending_draft || "")}" />
           <button class="btn btn-secondary" onclick="sendManualReply(${cv.id})">Manual Send</button>
         </div>
       </div>
@@ -322,9 +331,9 @@ function renderPolicy(el) {
           ${state.dashboard.recent_receipts.map(r => `
             <tr>
               <td>${statusBadge(r.decision)}</td>
-              <td><code>${r.triggered_rule}</code></td>
-              <td>${r.proposed_text}</td>
-              <td class="muted">${r.reason}</td>
+              <td><code>${escapeHtml(r.triggered_rule)}</code></td>
+              <td>${escapeHtml(r.proposed_text)}</td>
+              <td class="muted">${escapeHtml(r.reason)}</td>
             </tr>
           `).join("")}
         </tbody>
@@ -376,9 +385,9 @@ async function renderIntelligence(el) {
               <span>${badge(l.tier, l.tier === "Tier 1" ? "green" : "amber")} ${l.source_account} ↔ ${l.target_account}</span>
               ${statusBadge(l.human_status)}
             </div>
-            <div style="font-size:0.83rem;margin-bottom:6px;"><strong>Shared:</strong> <code>${l.shared_indicator}</code></div>
-            <div class="muted" style="font-size:0.8rem;margin-bottom:6px;"><strong>Evidence:</strong> ${l.evidence_summary}</div>
-            <div class="why-box" style="margin-bottom:10px;"><strong>Plausible Innocent Explanation:</strong> ${l.innocent_explanation}</div>
+            <div style="font-size:0.83rem;margin-bottom:6px;"><strong>Shared:</strong> <code>${escapeHtml(l.shared_indicator)}</code></div>
+            <div class="muted" style="font-size:0.8rem;margin-bottom:6px;"><strong>Evidence:</strong> ${escapeHtml(l.evidence_summary)}</div>
+            <div class="why-box" style="margin-bottom:10px;"><strong>Plausible Innocent Explanation:</strong> ${escapeHtml(l.innocent_explanation)}</div>
             <div style="display:flex;gap:8px;">
               <button class="btn btn-primary btn-sm" onclick="verifyLink(${l.id}, 'Accepted')">Accept Link</button>
               <button class="btn btn-danger btn-sm" onclick="verifyLink(${l.id}, 'Rejected')">Reject Link</button>
@@ -424,7 +433,7 @@ async function renderProfiles(el) {
           ${p.contradictions.length ? `<p style="color:var(--red);font-size:0.82rem;margin-bottom:8px;"><strong>Contradictions:</strong> ${p.contradictions.join("; ")}</p>` : ""}
           <div class="form-row">
             <label>Investigator Remarks</label>
-            <input id="rem-${p.id}" class="input" value="${p.investigator_remarks || ""}" />
+            <input id="rem-${p.id}" class="input" value="${escapeHtml(p.investigator_remarks || "")}" />
           </div>
           <button class="btn btn-secondary btn-sm" onclick="saveRemarks(${p.id})">Save Remarks</button>
         </div>
@@ -460,8 +469,8 @@ async function renderEvidence(el) {
         <tbody>
           ${state.evidence.immutable_messages.map(m => `
             <tr>
-              <td>#${m.id}</td><td>${m.direction}</td><td>${m.sender}</td>
-              <td>${m.content}</td><td><code>${m.sha256_hash.slice(0, 18)}...</code></td>
+              <td>#${m.id}</td><td>${escapeHtml(m.direction)}</td><td>${escapeHtml(m.sender)}</td>
+              <td>${escapeHtml(m.content)}</td><td><code>${m.sha256_hash.slice(0, 18)}...</code></td>
             </tr>
           `).join("")}
         </tbody>
@@ -485,7 +494,7 @@ async function renderReports(el) {
     <div class="card">
       <div class="card-title">
         <span>Synthetic Scammer Simulator (Measurable Evaluation)</span>
-        <button class="btn btn-secondary" onclick="runSim()">Run 30-Conversation Benchmark</button>
+        <button class="btn btn-secondary" onclick="runSim()">Run ${state.publicConfig?.default_sim_iterations || 30}-Conversation Benchmark</button>
       </div>
       ${state.simResult ? `
         <div class="grid-4" style="margin-top:10px;">
@@ -504,7 +513,7 @@ async function renderReports(el) {
         <table>
           <thead><tr>${Object.keys(rows[0]).map(k => `<th>${k}</th>`).join("")}</tr></thead>
           <tbody>
-            ${rows.map(r => `<tr>${Object.values(r).map(v => `<td>${String(v).slice(0, 120)}</td>`).join("")}</tr>`).join("")}
+            ${rows.map(r => `<tr>${Object.values(r).map(v => `<td>${escapeHtml(String(v).slice(0, 120))}</td>`).join("")}</tr>`).join("")}
           </tbody>
         </table>
       ` : `<p class="muted">No records in this case.</p>`}
@@ -534,7 +543,13 @@ window.createCase = async () => {
 window.approveCase = async (id) => { await api(`/api/cases/${id}/approve`, { method: "POST" }); toast("Case scope approved"); render(); };
 window.refreshPlatforms = async () => { await api("/api/platforms/refresh", { method: "POST" }); toast("Connector status refreshed"); render(); };
 window.pollTelegram = async () => { const r = await api(`/api/platforms/telegram/poll?case_id=${state.activeCaseId}`, { method: "POST" }); toast(`Telegram: ${r.processed} new messages`); render(); };
-window.inspectUrl = async (url) => { state.webResult = await api("/api/web-agent/inspect", { method: "POST", body: JSON.stringify({ url, case_id: state.activeCaseId }) }); toast(`Web Agent: ${state.webResult.status}`); render(); };
+window.inspectUrl = async (url) => {
+  try {
+    state.webResult = await api("/api/web-agent/inspect", { method: "POST", body: JSON.stringify({ url, case_id: state.activeCaseId }) });
+    toast(`Web Agent: ${state.webResult.status}`);
+    render();
+  } catch (e) { toast(e.message); }
+};
 window.sendSimIncoming = async (convId) => {
   const input = document.getElementById("sim-incoming");
   if (!input.value.trim()) return;
@@ -564,7 +579,12 @@ window.exportPackage = async (caseId) => {
   document.getElementById("export-result").innerHTML = `Exported <code>${pkg.package_name}</code> — <a href="/api/exports/${pkg.package_name}" style="color:var(--accent);font-weight:600;">Download ZIP</a>`;
   toast("Evidence package generated");
 };
-window.runSim = async () => { state.simResult = await api("/api/simulator/run?iterations=30", { method: "POST" }); toast("30-run benchmark complete"); render(); };
+window.runSim = async () => {
+  const iters = state.publicConfig?.default_sim_iterations || 30;
+  state.simResult = await api(`/api/simulator/run?iterations=${iters}`, { method: "POST" });
+  toast(`${iters}-run benchmark complete`);
+  render();
+};
 
 function switchScreen(name) {
   state.screen = name;

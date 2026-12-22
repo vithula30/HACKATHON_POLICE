@@ -63,9 +63,10 @@ def deobfuscate_text(text: str) -> str:
 
 def normalize_phone_e164(raw: str) -> str:
     digits = re.sub(r"\D", "", raw)
+    cc_digits = re.sub(r"\D", "", DEFAULT_COUNTRY_CODE)
     if len(digits) == 10 and digits[0] in "6789":
-        return f"+91{digits}"
-    if len(digits) == 12 and digits.startswith("91"):
+        return f"{DEFAULT_COUNTRY_CODE}{digits}"
+    if cc_digits and len(digits) == 10 + len(cc_digits) and digits.startswith(cc_digits):
         return f"+{digits}"
     return f"+{digits}" if digits else raw
 
@@ -93,7 +94,7 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
 
     # 1. Phone numbers (raw + deobfuscated)
     for source_txt, is_obf in [(text, False), (deobf, True)]:
-        for m in re.finditer(r"(?:\+?91[\s\-]?)?[6-9]\d{9}\b", source_txt):
+        for m in re.finditer(r"(?<!\d)(?:\+?91[\s\-]?)?[6-9]\d{9}\b", source_txt):
             raw = m.group(0)
             norm = normalize_phone_e164(raw)
             add_item(
