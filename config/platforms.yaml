@@ -1,0 +1,32 @@
+telegram:
+  api_base_url: "https://api.telegram.org"
+  timeout_seconds: 8.0
+
+whatsapp:
+  graph_api_base_url: "https://graph.facebook.com/v19.0"
+  timeout_seconds: 8.0
+
+restricted_platforms:
+  - platform_name: "Facebook Messenger"
+    permissions_summary: "Meta Messenger Platform API (pages_messaging, webhook)."
+    outstanding_requirements: "Requires Meta Business Verification + pages_messaging App Review + linked Facebook Page."
+  - platform_name: "Instagram DMs"
+    permissions_summary: "Instagram Graph Messaging API (instagram_manage_messages)."
+    outstanding_requirements: "Requires Instagram Professional Account + Meta instagram_manage_messages App Review."
+  - platform_name: "X (Twitter)"
+    permissions_summary: "X API v2 Direct Message endpoints (dm.read, dm.write)."
+    outstanding_requirements: "Requires X API Basic/Pro tier or elevated DM OAuth2 scopes."
+
+test_ecommerce_sites:
+  - label: "1. Inspect Shop Alpha"
+    path: "/test-sites/shop-alpha"
+    style: "secondary"
+  - label: "2. Mutate Shop Alpha Layout (Self-Heal)"
+    path: "/test-sites/shop-alpha?mutated=1"
+    style: "secondary"
+  - label: "3. Inspect Shop Beta"
+    path: "/test-sites/shop-beta"
+    style: "secondary"
+  - label: "4. Test CAPTCHA Hard-Stop"
+    path: "/test-sites/shop-beta?captcha=1"
+    style: "danger"

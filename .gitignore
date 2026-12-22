@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+data/honeypot.db
+data/exports/
+data/snapshots/
+*.zip

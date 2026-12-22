@@ -1,0 +1,106 @@
+default_country_code: "+91"
+
+word_digits:
+  zero: "0"
+  oh: "0"
+  o: "0"
+  one: "1"
+  two: "2"
+  three: "3"
+  four: "4"
+  five: "5"
+  six: "6"
+  seven: "7"
+  eight: "8"
+  nine: "9"
+  ek: "1"
+  do: "2"
+  teen: "3"
+  char: "4"
+  paanch: "5"
+  che: "6"
+  saat: "7"
+  aath: "8"
+  nau: "9"
+
+known_upi_handles:
+  - okicici
+  - okaxis
+  - oksbi
+  - okhdfcbank
+  - ybl
+  - ibl
+  - axl
+  - paytm
+  - upi
+  - apl
+  - fbl
+  - waaxis
+  - wahdfcbank
+  - wasbi
+  - jupiteraxis
+  - ikwik
+  - barodampay
+  - sbi
+  - icici
+  - hdfcbank
+  - kotak
+  - indus
+  - federal
+  - pingpay
+  - airtel
+  - jio
+  - freecharge
+
+gap_map_schema:
+  payment_identifier:
+    filled: false
+    value: null
+    priority: 1
+  phone:
+    filled: false
+    value: null
+    priority: 2
+  website_or_link:
+    filled: false
+    value: null
+    priority: 3
+  email:
+    filled: false
+    value: null
+    priority: 4
+  location_or_entity:
+    filled: false
+    value: null
+    priority: 5
+  unresolved_contradictions: []
+
+llm:
+  timeout_seconds: 12.0
+  temperature: 0.3
+
+correlation:
+  tier3_similarity_threshold: 62
+  innocent_explanations:
+    phone: "Phone numbers can be recycled by telecom providers or shared by legitimate call-centre/courier staff."
+    upi_id: "A shared UPI ID could belong to a third-party payment aggregator, merchant, or unwitting mule account."
+    email: "Common or generic email addresses may be reused by outsourced support teams or copied in spam templates."
+    domain: "Multiple sellers may host pages on the same marketplace, CDN, or shared e-commerce template provider."
+    url: "Publicly accessible product or promotional URLs may be copied and re-shared by unrelated accounts."
+    crypto_wallet: "Exchange deposit addresses or custodial wallets can be shared across multiple unrelated users."
+    ifsc: "IFSC codes identify bank branches, not individuals; many unrelated accounts share the same branch."
+    weak_similarity: "Similar phrasing or scam scripts are frequently copied from public templates by independent actors."
+
+profiling_mo_rules:
+  - label: "Fake E-Commerce / Advance Fee"
+    pattern: '\b(product|order|dispatch|delivery|shop|iphone|watch|discount|booking amount)\b'
+  - label: "Fake Employment / Recruitment Scam"
+    pattern: '\b(job|hiring|hr|salary|interview|registration fee|offer letter|work from home)\b'
+  - label: "Task-Based Scam"
+    pattern: '\b(task|like|review|rating|telegram group|prepaid task|vip task)\b'
+  - label: "Investment / Trading Fraud"
+    pattern: '\b(trading|crypto|profit|guaranteed return|forex|usdt|wallet|stock tip)\b'
+  - label: "Customer-Care Impersonation"
+    pattern: '\b(refund|customer care|helpline|kyc update|blocked account|ticket)\b'
+  - label: "Loan / Financial-Service Fraud"
+    pattern: '\b(loan|instant approval|processing fee|noc|credit limit)\b'

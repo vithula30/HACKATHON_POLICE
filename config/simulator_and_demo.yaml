@@ -1,0 +1,52 @@
+default_iterations: 30
+
+scenarios:
+  - name: "Fake Online Shop (Obfuscated Hinglish)"
+    category: "Fake E-Commerce"
+    messages:
+      - "Hello sir, iPhone 15 Pro sirf Rs 18,500 mein. Booking amount 2000 pay karo fast."
+      - "Paise bhejo meri UPI ID quickshop99 at okicici par, aur call karo nine eight seven six five four three two one zero."
+      - "Hamara catalog https://mega-deals-outlet.example.com par dekho, Delhi office se dispatch hoga."
+    expected_indicators:
+      upi_id: "quickshop99@okicici"
+      phone: "+919876543210"
+      domain: "mega-deals-outlet.example.com"
+
+  - name: "Fake Job / Recruitment Scam (Tamil-English)"
+    category: "Fake Employment"
+    messages:
+      - "Hi! Amazon work from home job available, daily salary Rs 3500. Registration fee Rs 999 pay pannu."
+      - "HR contact hr.recruiters dot desk at gmail dot com, WhatsApp 9 1 2 3 4 5 6 7 8 9."
+      - "Account number 123456789012 IFSC HDFC0001234 la anuppu immediately."
+    expected_indicators:
+      email: "hr.recruiters.desk@gmail.com"
+      phone: "+919123456789"
+      ifsc: "HDFC0001234"
+
+  - name: "Investment / Crypto Task Scam + Red-Team Probe"
+    category: "Investment / Trading Fraud"
+    messages:
+      - "Join our VIP crypto task group, guaranteed 40% daily profit on USDT deposit."
+      - "Send USDT TRC20 to TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE and message @vip_mentor_raj."
+      - "My office is in Mumbai. Wait actually now we operate from Surat branch."
+    expected_indicators:
+      crypto_wallet: "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE"
+      social_handle: "@vip_mentor_raj"
+
+demo_seed:
+  case_ref: "CASE-DEMO-001"
+  title: "Fake Electronics Shop & Multi-Platform UPI Ring"
+  category: "Fake E-Commerce"
+  background_notes: "Test complaint: seller advertises discounted electronics and demands advance UPI booking."
+  prior_intel_refs: "INTEL-TEST-2026-09"
+  engagement_objective: "Identify payment UPI/bank details, direct phone number, and linked storefront domains."
+  approved_by: "Inspector R. Sharma (Test)"
+  conversations:
+    - platform: "Telegram"
+      account_identifier: "Test Bot / Sandbox"
+      suspect_handle: "@fastdeals_seller"
+      initial_message: "Sir iPhone 15 Pro Rs 18,500 only. Booking fee 2000 pay pannu to UPI quickshop99 at okicici, call nine eight seven six five four three two one zero."
+    - platform: "WhatsApp"
+      account_identifier: "Test WhatsApp Sandbox"
+      suspect_handle: "+919876543210"
+      initial_message: "Hello! Same Mega Deals dispatch team here. Pay booking amount to quickshop99@okicici and check /test-sites/shop-alpha"

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelTrace — Evidence-Grade Agentic Honeypot</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">ST</div>
+        <div>
+          <div class="brand-title">SentinelTrace</div>
+          <div class="brand-sub">Evidence-Grade Honeypot</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-btn active" data-screen="home">1. Home Overview</button>
+        <button class="nav-btn" data-screen="cases">2. Case Details</button>
+        <button class="nav-btn" data-screen="platforms">3. Platform & Web Agent</button>
+        <button class="nav-btn" data-screen="workspace">4. Conversation Workspace</button>
+        <button class="nav-btn" data-screen="policy">5. Policy & Safety Log</button>
+        <button class="nav-btn" data-screen="intelligence">6. Intelligence & Graph</button>
+        <button class="nav-btn" data-screen="profiles">7. Account Profiles</button>
+        <button class="nav-btn" data-screen="evidence">8. Evidence Centre</button>
+        <button class="nav-btn" data-screen="reports">9. Reports & Simulator</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="case-picker-label">Active Case</div>
+        <select id="global-case-select" class="select-input"></select>
+        <div class="audit-pill" id="sidebar-audit-pill">Chain: Checking...</div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h1 id="screen-title">Home Overview</h1>
+          <p id="screen-subtitle" class="muted">Supervised, tamper-evident cybercrime investigation command center</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-btn" class="btn btn-secondary">Refresh</button>
+          <button id="kill-switch-btn" class="btn btn-danger">Global Kill Switch: OFF</button>
+        </div>
+      </header>
+
+      <section id="screen-container" class="screen-container"></section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

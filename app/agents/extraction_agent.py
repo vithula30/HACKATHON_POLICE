@@ -1,0 +1,192 @@
+import re
+from dataclasses import dataclass
+from typing import List
+from urllib.parse import urlparse
+
+from app.config import load_yaml_config
+
+
+def _agent_cfg():
+    return load_yaml_config("agents.yaml")
+
+
+WORD_DIGITS = _agent_cfg().get("word_digits", {})
+KNOWN_UPI_HANDLES = set(_agent_cfg().get("known_upi_handles", []))
+DEFAULT_COUNTRY_CODE = _agent_cfg().get("default_country_code", "+91")
+
+
+@dataclass
+class ExtractedItem:
+    indicator_type: str
+    raw_value: str
+    normalized_value: str
+    classification: str  # directly_observed | unverified_claim | ai_inference
+    validator_status: str
+    confidence: float
+
+
+def deobfuscate_text(text: str) -> str:
+    """Normalize common scammer obfuscations like 'at', 'dot', spaced digits, and word digits."""
+    normalized = text
+    normalized = re.sub(r"\s*[\[\(]?\s*(?:at|@)\s*[\]\)]?\s*", "@", normalized, flags=re.I)
+    normalized = re.sub(r"\s*[\[\(]?\s*(?:dot|\.)\s*[\]\)]?\s*", ".", normalized, flags=re.I)
+
+    # Convert sequences of number words into digits
+    tokens = normalized.split()
+    converted: List[str] = []
+    digit_run: List[str] = []
+    for tok in tokens:
+        clean_tok = re.sub(r"[^a-zA-Z0-9]", "", tok).lower()
+        if clean_tok in WORD_DIGITS:
+            digit_run.append(WORD_DIGITS[clean_tok])
+        else:
+            if len(digit_run) >= 5:
+                converted.append("".join(digit_run))
+            elif digit_run:
+                converted.extend(digit_run)
+            digit_run = []
+            converted.append(tok)
+    if len(digit_run) >= 5:
+        converted.append("".join(digit_run))
+    elif digit_run:
+        converted.extend(digit_run)
+
+    result = " ".join(converted)
+    # Collapse spaced-out 10-digit Indian phone numbers like "9 8 7 6 5 4 3 2 1 0"
+    result = re.sub(
+        r"\b([6-9])(?:\s*[-.\s]\s*(\d)){9}\b",
+        lambda m: re.sub(r"\D", "", m.group(0)),
+        result,
+    )
+    return result
+
+
+def normalize_phone_e164(raw: str) -> str:
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) == 10 and digits[0] in "6789":
+        return f"+91{digits}"
+    if len(digits) == 12 and digits.startswith("91"):
+        return f"+{digits}"
+    return f"+{digits}" if digits else raw
+
+
+def extract_indicators(text: str) -> List[ExtractedItem]:
+    """Hybrid deterministic + heuristic extraction with strict source classification."""
+    items: List[ExtractedItem] = []
+    seen = set()
+    deobf = deobfuscate_text(text)
+
+    def add_item(itype: str, raw: str, norm: str, cls: str, vstatus: str, conf: float):
+        key = (itype, norm.lower())
+        if key not in seen and norm:
+            seen.add(key)
+            items.append(
+                ExtractedItem(
+                    indicator_type=itype,
+                    raw_value=raw.strip(),
+                    normalized_value=norm.strip(),
+                    classification=cls,
+                    validator_status=vstatus,
+                    confidence=conf,
+                )
+            )
+
+    # 1. Phone numbers (raw + deobfuscated)
+    for source_txt, is_obf in [(text, False), (deobf, True)]:
+        for m in re.finditer(r"(?:\+?91[\s\-]?)?[6-9]\d{9}\b", source_txt):
+            raw = m.group(0)
+            norm = normalize_phone_e164(raw)
+            add_item(
+                "phone",
+                raw,
+                norm,
+                "directly_observed",
+                "e164_deobfuscated" if is_obf else "e164_valid",
+                0.97 if not is_obf else 0.91,
+            )
+
+    # 2. UPI IDs vs Emails
+    for source_txt in (text, deobf):
+        for m in re.finditer(r"\b([a-zA-Z0-9._-]{2,})@([a-zA-Z0-9.-]{2,})\b", source_txt):
+            full = m.group(0)
+            handle = m.group(2).lower()
+            if "." in handle:
+                # Email address
+                add_item("email", full, full.lower(), "directly_observed", "email_syntax_valid", 0.96)
+            else:
+                vstatus = "upi_known_psp" if handle in KNOWN_UPI_HANDLES else "upi_syntax_valid"
+                add_item("upi_id", full, full.lower(), "directly_observed", vstatus, 0.95 if handle in KNOWN_UPI_HANDLES else 0.85)
+
+    # 3. IFSC Codes
+    for m in re.finditer(r"\b([A-Z]{4}0[A-Z0-9]{6})\b", text.upper()):
+        code = m.group(1)
+        add_item("ifsc", code, code, "directly_observed", "ifsc_format_valid", 0.96)
+
+    # 4. Bank account numbers (when contextualized with bank/account/ac/khata)
+    if re.search(r"\b(account|a/c|acct|bank|khata)\b", text, re.I):
+        for m in re.finditer(r"\b(\d{9,18})\b", deobf):
+            num = m.group(1)
+            if not (len(num) == 10 and num[0] in "6789"):
+                add_item("bank_account", num, num, "directly_observed", "bank_acct_length_valid", 0.88)
+
+    # 5. Cryptocurrency wallets (BTC, ETH/ERC20, TRC20)
+    for m in re.finditer(r"\b(0x[a-fA-F0-9]{40})\b", text):
+        addr = m.group(1)
+        add_item("crypto_wallet", addr, addr.lower(), "directly_observed", "evm_checksum_len_valid", 0.94)
+    for m in re.finditer(r"\b(T[A-Za-z1-9]{33})\b", text):
+        addr = m.group(1)
+        add_item("crypto_wallet", addr, addr, "directly_observed", "trc20_format_valid", 0.92)
+    for m in re.finditer(r"\b(bc1[a-z0-9]{25,39}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b", text):
+        addr = m.group(1)
+        add_item("crypto_wallet", addr, addr, "directly_observed", "btc_format_valid", 0.91)
+
+    # 6. URLs and Domains
+    for m in re.finditer(r"https?://[^\s<>\"']+", deobf, re.I):
+        url = m.group(0).rstrip(".,);")
+        parsed = urlparse(url)
+        add_item("url", url, url.lower(), "directly_observed", "url_parsed", 0.97)
+        if parsed.netloc:
+            add_item("domain", parsed.netloc, parsed.netloc.lower(), "directly_observed", "domain_parsed", 0.97)
+
+    # 7. Telegram / Social handles (@username when not email/UPI)
+    for m in re.finditer(r"(?:^|\s)@([a-zA-Z0-9_]{4,32})\b", text):
+        handle = f"@{m.group(1)}"
+        add_item("social_handle", handle, handle.lower(), "directly_observed", "handle_extracted", 0.89)
+
+    # 8. Unverified Claims: Names, Locations, Products/Schemes
+    name_match = re.search(
+        r"\b(?:my name is|i am|this is|naam|naan)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
+        text,
+        re.I,
+    )
+    if name_match:
+        name = name_match.group(1).strip()
+        if name.lower() not in {"calling", "from", "here", "available", "ready", "sending"}:
+            add_item("name_alias", name, name.title(), "unverified_claim", "self_reported_claim", 0.72)
+
+    loc_match = re.search(
+        r"\b(?:from|located in|office in|branch in|based in|city)\s+([A-Za-z]{3,24}(?:\s+[A-Za-z]{3,16})?)",
+        text,
+        re.I,
+    )
+    if loc_match:
+        loc = loc_match.group(1).strip()
+        if loc.lower() not in {"india", "this", "that", "here", "our", "the"}:
+            add_item("location", loc, loc.title(), "unverified_claim", "self_reported_claim", 0.70)
+
+    # 9. AI Inference: Payment urgency / scam cue
+    if re.search(
+        r"\b(registration fee|advance payment|processing fee|booking amount|paise bhejo|pay pannu|anuppu|deposit|task bonus|vip group)\b",
+        text,
+        re.I,
+    ):
+        add_item(
+            "product_scheme",
+            "Advance-fee / deposit demand detected",
+            "advance_fee_or_deposit_demand",
+            "ai_inference",
+            "code_mixed_heuristic",
+            0.84,
+        )
+
+    return items
