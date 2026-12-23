@@ -29,7 +29,7 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
             min(link.source_conversation_id, link.target_conversation_id),
             max(link.source_conversation_id, link.target_conversation_id),
             link.tier,
-            link.shared_indicator,
+            "" if link.tier == "Tier 3" else link.shared_indicator,
         )
         for link in db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
     }
@@ -111,7 +111,7 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
             score = fuzz.token_set_ratio(txt1, txt2)
             if score >= TIER3_THRESHOLD:
                 shared = f"narrative_similarity ({score:.0f}%)"
-                key = (min(c1.id, c2.id), max(c1.id, c2.id), "Tier 3", shared)
+                key = (min(c1.id, c2.id), max(c1.id, c2.id), "Tier 3", "")
                 if key in existing_keys:
                     continue
                 existing_keys.add(key)

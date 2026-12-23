@@ -7,6 +7,7 @@ from app.config import settings
 from app.connectors.web_agent import analyze_ecommerce_page
 from app.main import app
 from scripts.verify_package import verify_package
+from tests.conftest import auth_headers
 
 
 client = TestClient(app)
@@ -33,13 +34,14 @@ def test_crypto_base58check_and_extraction():
     assert any(i.indicator_type == "crypto_wallet" and i.validator_status == "btc_checksum_valid" for i in items)
 
 
-def test_web_agent_captures_hashed_screenshot_and_a11y_tree():
+def test_web_agent_captures_dom_snapshot_and_a11y_tree():
     html = "<html><body><h1>Test Store</h1><div class='price'>Rs 999</div><form aria-label='Enquiry'></form></body></html>"
     res = analyze_ecommerce_page("http://127.0.0.1:8000/test-sites/shop-alpha", html_override=html)
     assert res["status"] == "Success"
-    assert res["screenshot_path"]
-    assert Path(res["screenshot_path"]).exists()
-    assert len(res["screenshot_sha256"]) == 64
+    assert res["snapshot_path"]
+    assert Path(res["snapshot_path"]).exists()
+    assert len(res["dom_sha256"]) == 64
+    assert res["screenshot_status"] in ("captured_playwright", "unavailable_no_playwright")
     assert len(res["extracted"]["accessibility_tree_sample"]) >= 1
 
 
@@ -47,6 +49,7 @@ def test_rbac_auth_scope_boundary_and_bsa_certificate_export(monkeypatch):
     # Ensure test credentials are available via settings even if .env is absent in CI
     monkeypatch.setattr(settings, "auth_viewer_password", settings.auth_viewer_password or "test-viewer-pw")
     monkeypatch.setattr(settings, "auth_investigator_password", settings.auth_investigator_password or "test-inv-pw")
+    monkeypatch.setattr(settings, "auth_supervisor_password", settings.auth_supervisor_password or "test-sup-pw")
 
     # 1. Login as viewer -> blocked on write
     login_v = client.post("/api/auth/login", json={"username": "viewer", "password": settings.auth_viewer_password})
@@ -59,11 +62,12 @@ def test_rbac_auth_scope_boundary_and_bsa_certificate_export(monkeypatch):
     )
     assert blocked.status_code == 403
 
-    # 2. Login as investigator -> create case with strict allowed_accounts scope
+    # 2. Login as investigator -> create case; supervisor approves case
     login_i = client.post("/api/auth/login", json={"username": "investigator", "password": settings.auth_investigator_password})
     assert login_i.status_code == 200
     i_token = login_i.json()["access_token"]
     headers = {"Authorization": f"Bearer {i_token}"}
+    sup_headers = auth_headers("supervisor")
 
     import uuid
     ref = f"CASE-SCOPE-{uuid.uuid4().hex[:6]}"
@@ -79,22 +83,26 @@ def test_rbac_auth_scope_boundary_and_bsa_certificate_export(monkeypatch):
     )
     assert c_res.status_code == 200
     case_id = c_res.json()["id"]
-    assert client.post(f"/api/cases/{case_id}/approve", headers=headers).status_code == 200
+    # Investigator cannot approve case; supervisor must approve
+    assert client.post(f"/api/cases/{case_id}/approve", headers=headers).status_code == 403
+    assert client.post(f"/api/cases/{case_id}/approve", headers=sup_headers).status_code == 200
 
     # Create conversation for an out-of-scope handle -> should escalate via RULE_SCOPE_BOUNDARY
     cv_res = client.post(
         "/api/conversations",
+        headers=headers,
         json={"case_id": case_id, "platform": "Telegram", "suspect_handle": "@outside_account"},
     )
     conv_id = cv_res.json()["id"]
     inc = client.post(
         f"/api/conversations/{conv_id}/incoming",
+        headers=headers,
         json={"content": "Pay Rs 1000 to quickshop99@okicici"},
     ).json()
     assert inc["policy_decision"] == "escalated"
     assert inc["triggered_rule"] == "RULE_SCOPE_BOUNDARY"
 
     # 3. Export package includes Section 63 BSA certificate and passes verify_package.py
-    pkg = client.post(f"/api/cases/{case_id}/export").json()
+    pkg = client.post(f"/api/cases/{case_id}/export", headers=headers).json()
     assert "section_63_certificate.txt" in pkg["manifest"]["files"]
     assert verify_package(Path(pkg["zip_path"])) == 0

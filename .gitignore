@@ -5,4 +5,7 @@ __pycache__/
 data/honeypot.db
 data/exports/
 data/snapshots/
+data/attachments/
+data/audit_anchor.json
+.audit_anchor_backup.json
 *.zip

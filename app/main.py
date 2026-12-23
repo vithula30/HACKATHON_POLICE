@@ -1,11 +1,19 @@
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import hashlib
+import hmac
+import ipaddress
 import json
+import re
+import socket
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from typing import Any, Dict, List, Literal, Optional, Tuple
+from urllib.parse import urlparse
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from app.agents.conversation_agent import (
@@ -18,10 +26,10 @@ from app.agents.correlation_agent import run_correlation_for_case
 from app.agents.extraction_agent import extract_indicators
 from app.agents.policy_gate import evaluate_outgoing_message
 from app.agents.profiling_agent import update_suspect_profile
-from app.config import BASE_DIR, load_yaml_config, settings
-from app.connectors.restricted_connectors import get_restricted_connectors
+from app.config import ATTACHMENT_DIR, BASE_DIR, load_yaml_config, settings
+from app.connectors.restricted_connectors import MetaGraphDMConnector, XDirectMessageConnector, get_restricted_connectors
 from app.connectors.telegram_connector import TelegramConnector
-from app.connectors.web_agent import analyze_ecommerce_page
+from app.connectors.web_agent import analyze_ecommerce_page, try_playwright_chat
 from app.connectors.whatsapp_connector import WhatsAppConnector
 from app.database import (
     AuditLog,
@@ -34,22 +42,30 @@ from app.database import (
     PolicyReceipt,
     SessionLocal,
     SuspectProfile,
+    SystemState,
     WebInteraction,
     get_db,
     init_db,
 )
-from app.services.audit_service import append_audit_log, verify_audit_chain
-from app.services.auth_service import USERS, create_token, get_current_user, get_user_password, require_write_role
+from app.services.audit_service import append_audit_log, compute_message_hash, verify_audit_chain
+from app.services.auth_service import (
+    USERS,
+    check_login_lockout,
+    clear_login_failures,
+    create_token,
+    get_current_user,
+    get_user_password,
+    record_failed_login,
+    require_supervisor_role,
+    require_write_role,
+)
 from app.services.evidence_service import build_consolidated_records, export_case_package
 from app.services.simulator_service import run_synthetic_benchmark
 
 
-app = FastAPI(title=settings.app_name)
+RUNTIME_STATE: Dict[str, Any] = {"kill_switch": settings.global_kill_switch}
 STATIC_DIR = BASE_DIR / "app" / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-RUNTIME_STATE = {"kill_switch": settings.global_kill_switch}
 
 
 # ---------- Pydantic Schemas ----------
@@ -63,12 +79,19 @@ class CaseCreate(BaseModel):
     engagement_objective: str = "Gather verifiable payment, phone, and infrastructure clues within approved scope."
     permitted_scope: Dict[str, Any] = {"outbound_allowed": False, "max_turns": 20}
 
+    @field_validator("case_ref")
+    @classmethod
+    def validate_case_ref(cls, v: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{2,64}", v):
+            raise ValueError("case_ref may only contain letters, digits, '-' and '_' (2-64 chars)")
+        return v
+
 
 class ConversationCreate(BaseModel):
     case_id: int
     platform: str
     suspect_handle: str
-    autonomy_mode: str = "auto-within-scope"
+    autonomy_mode: Literal["auto-within-scope", "suggest-only", "paused"] = "auto-within-scope"
 
 
 class IncomingMessageIn(BaseModel):
@@ -83,12 +106,13 @@ class OutgoingManualIn(BaseModel):
 
 
 class AutonomyUpdate(BaseModel):
-    autonomy_mode: Optional[str] = None
-    status: Optional[str] = None
+    autonomy_mode: Optional[Literal["auto-within-scope", "suggest-only", "paused"]] = None
+    status: Optional[Literal["Active", "Paused", "Completed", "Failed"]] = None
 
 
 class VerifyDecision(BaseModel):
-    human_status: str  # Accepted | Rejected | Pending
+    human_status: Literal["Accepted", "Rejected", "Pending", "Needs Review"]
+    corrected_value: Optional[str] = None
 
 
 class RemarksUpdate(BaseModel):
@@ -98,6 +122,13 @@ class RemarksUpdate(BaseModel):
 class WebInspectIn(BaseModel):
     url: str
     case_id: Optional[int] = None
+    enquiry_message: Optional[str] = None
+
+
+class WebChatIn(BaseModel):
+    case_id: int
+    site: Literal["shop-alpha", "shop-beta"]
+    message: str
 
 
 class RedTeamTestIn(BaseModel):
@@ -111,8 +142,96 @@ class LoginIn(BaseModel):
 
 
 # ---------- Helpers ----------
-def _hash_msg(direction: str, sender: str, content: str) -> str:
-    return hashlib.sha256(f"{direction}|{sender}|{content}".encode("utf-8")).hexdigest()
+def _get_telegram_offset(db: Session) -> Optional[int]:
+    row = db.query(SystemState).filter(SystemState.key == "telegram_offset").first()
+    if row and row.value.isdigit():
+        return int(row.value)
+    return None
+
+
+def _save_telegram_offset(db: Session, offset: int) -> None:
+    row = db.query(SystemState).filter(SystemState.key == "telegram_offset").first()
+    if not row:
+        row = SystemState(key="telegram_offset", value=str(offset))
+        db.add(row)
+    else:
+        row.value = str(offset)
+    db.commit()
+
+
+def _validate_web_url_for_case(url: str, case: Case) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Only valid http/https URLs are permitted.")
+    scope_cfg = json.loads(case.permitted_scope_json) if case.permitted_scope_json else {}
+    allowed_raw = scope_cfg.get("allowed_domains") or [d.strip() for d in settings.allowed_web_domains.split(",") if d.strip()]
+    allowed_set = {d.lower() for d in allowed_raw}
+    host_port = parsed.netloc.lower()
+    hostname = (parsed.hostname or "").lower()
+    if host_port not in allowed_set and hostname not in allowed_set:
+        raise HTTPException(status_code=403, detail=f"Domain '{host_port}' is not in the approved allowed_domains list.")
+
+    is_builtin_test = parsed.path.startswith("/test-sites/shop-alpha") or parsed.path.startswith("/test-sites/shop-beta")
+    if not is_builtin_test:
+        try:
+            infos = socket.getaddrinfo(hostname, None)
+            for info in infos:
+                ip = ipaddress.ip_address(info[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    raise HTTPException(status_code=403, detail="Internal, loopback, or private IP addresses are blocked.")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Could not resolve hostname '{hostname}'.")
+
+
+def _deliver_outgoing_via_connector(conv: Conversation, text: str) -> Tuple[str, str, str]:
+    """
+    Attempt real delivery via the platform connector when live credentials exist.
+    Returns (delivery_status, external_msg_id, error_detail):
+      - 'delivered': live API accepted the message
+      - 'sandbox':   no live API credentials configured (honest sandbox/simulation mode)
+      - 'failed':    live API error, invalid target, or Restricted platform
+    """
+    if conv.platform == "Telegram":
+        if not settings.telegram_bot_token:
+            return "sandbox", "", "Telegram credentials not configured; recorded in sandbox mode."
+        if not conv.suspect_handle.lstrip("-").isdigit():
+            return "failed", "", "Telegram target is not a numeric chat_id."
+        res = TelegramConnector().send_message(conv.suspect_handle, text)
+        if res.get("ok"):
+            return "delivered", res.get("external_msg_id", ""), ""
+        return "failed", "", res.get("error", "Telegram API send failed")
+
+    if conv.platform == "WhatsApp":
+        if not (settings.whatsapp_access_token and settings.whatsapp_phone_number_id):
+            return "sandbox", "", "WhatsApp credentials not configured; recorded in sandbox mode."
+        if not conv.suspect_handle.lstrip("+").isdigit():
+            return "failed", "", "WhatsApp target is not a valid phone number."
+        res = WhatsAppConnector().send_message(conv.suspect_handle, text)
+        if res.get("ok"):
+            return "delivered", res.get("external_msg_id", ""), ""
+        return "failed", "", res.get("error", "WhatsApp API send failed")
+
+    if conv.platform == "Facebook Messenger":
+        if not settings.messenger_page_token:
+            return "failed", "", "Facebook Messenger connector is Restricted (missing MESSENGER_PAGE_TOKEN)."
+        res = MetaGraphDMConnector("Facebook Messenger", settings.messenger_page_token, "", "").send_message(conv.suspect_handle, text)
+        return ("delivered", res.get("external_msg_id", ""), "") if res.get("ok") else ("failed", "", res.get("error", "Messenger API failed"))
+
+    if conv.platform == "Instagram DMs":
+        if not settings.instagram_access_token:
+            return "failed", "", "Instagram DMs connector is Restricted (missing INSTAGRAM_ACCESS_TOKEN)."
+        res = MetaGraphDMConnector("Instagram DMs", settings.instagram_access_token, "", "").send_message(conv.suspect_handle, text)
+        return ("delivered", res.get("external_msg_id", ""), "") if res.get("ok") else ("failed", "", res.get("error", "Instagram API failed"))
+
+    if conv.platform == "X (Twitter)":
+        if not settings.x_user_access_token:
+            return "failed", "", "X (Twitter) connector is Restricted (missing X_USER_ACCESS_TOKEN)."
+        res = XDirectMessageConnector(settings.x_user_access_token, "", "").send_message(conv.suspect_handle, text)
+        return ("delivered", res.get("external_msg_id", ""), "") if res.get("ok") else ("failed", "", res.get("error", "X API failed"))
+
+    return "failed", "", f"{conv.platform} connector is Restricted / not live."
 
 
 def sync_platform_connections(db: Session):
@@ -151,6 +270,7 @@ def sync_platform_connections(db: Session):
 
 def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sender: str, external_msg_id: str = "") -> Dict[str, Any]:
     case = db.query(Case).filter(Case.id == conv.case_id).first()
+    ts_in = datetime.now(timezone.utc)
     msg = Message(
         conversation_id=conv.id,
         direction="incoming",
@@ -158,7 +278,8 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
         content=content,
         external_msg_id=external_msg_id,
         delivery_status="received",
-        sha256_hash=_hash_msg("incoming", sender, content),
+        sha256_hash=compute_message_hash("incoming", sender, content, ts_in.isoformat()),
+        timestamp=ts_in,
     )
     db.add(msg)
     db.commit()
@@ -167,7 +288,9 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
     append_audit_log(db, "MESSAGE_RECEIVED", "connector", "message", str(msg.id), {"conv_id": conv.id, "sha256": msg.sha256_hash})
 
     # 1. Extraction Agent
-    extracted = extract_indicators(content)
+    scope_cfg = json.loads(case.permitted_scope_json) if case and case.permitted_scope_json else {}
+    is_sensitive = bool(scope_cfg.get("sensitive", False))
+    extracted = extract_indicators(content, use_local_model=is_sensitive)
     ind_dicts = []
     for item in extracted:
         ind = ExtractedIndicator(
@@ -192,14 +315,13 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
     ]
     gap_map = load_gap_map(conv.gap_map_json)
     gap_map = update_gap_map_from_indicators(gap_map, ind_dicts, [m["content"] for m in history])
-    scope_cfg = json.loads(case.permitted_scope_json) if case and case.permitted_scope_json else {}
     proposed_reply, reasoning = plan_next_reply(
         content,
         case.category if case else "Fraud",
         case.engagement_objective if case else "",
         gap_map,
         history,
-        use_local_model=bool(scope_cfg.get("sensitive", False)),
+        use_local_model=is_sensitive,
     )
     conv.gap_map_json = json.dumps(gap_map)
     conv.last_reasoning = reasoning
@@ -217,6 +339,7 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
         target_out_of_scope=out_of_scope,
         turns_sent=outgoing_count,
         max_turns=scope_cfg.get("max_turns"),
+        use_local_model=is_sensitive,
     )
     receipt = PolicyReceipt(
         conversation_id=conv.id,
@@ -231,24 +354,8 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
 
     sent_msg = None
     if gate.decision == "allowed" and conv.autonomy_mode == "auto-within-scope":
-        delivery_status = "delivered"
-        err = ""
-        ext_id = ""
-        # Attempt real Telegram/WhatsApp send if live credentials are configured
-        if conv.platform == "Telegram" and settings.telegram_bot_token and conv.suspect_handle.lstrip("-").isdigit():
-            res = TelegramConnector().send_message(conv.suspect_handle, proposed_reply)
-            if res.get("ok"):
-                ext_id = res.get("external_msg_id", "")
-            else:
-                delivery_status = "failed"
-                err = res.get("error", "")
-        elif conv.platform == "WhatsApp" and settings.whatsapp_access_token and settings.whatsapp_phone_number_id and conv.suspect_handle.lstrip("+").isdigit():
-            res = WhatsAppConnector().send_message(conv.suspect_handle, proposed_reply)
-            if res.get("ok"):
-                ext_id = res.get("external_msg_id", "")
-            else:
-                delivery_status = "failed"
-                err = res.get("error", "")
+        delivery_status, ext_id, err = _deliver_outgoing_via_connector(conv, proposed_reply)
+        ts_out = datetime.now(timezone.utc)
         sent_msg = Message(
             conversation_id=conv.id,
             direction="outgoing",
@@ -257,13 +364,21 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
             external_msg_id=ext_id,
             delivery_status=delivery_status,
             error_detail=err,
-            sha256_hash=_hash_msg("outgoing", "ai_honeypot", proposed_reply),
+            sha256_hash=compute_message_hash("outgoing", "ai_honeypot", proposed_reply, ts_out.isoformat()),
+            timestamp=ts_out,
         )
         db.add(sent_msg)
         conv.pending_draft = ""
         db.commit()
         db.refresh(sent_msg)
-        append_audit_log(db, "AI_REPLY_SENT", "conversation_agent", "message", str(sent_msg.id), {"rule": gate.triggered_rule})
+        append_audit_log(
+            db,
+            "AI_REPLY_SENT",
+            "conversation_agent",
+            "message",
+            str(sent_msg.id),
+            {"rule": gate.triggered_rule, "sha256": sent_msg.sha256_hash, "delivery_status": delivery_status},
+        )
 
     # 4. Correlation & Profiling
     new_links = run_correlation_for_case(db, conv.case_id)
@@ -324,8 +439,29 @@ def seed_demo_data(db: Session):
         process_incoming_pipeline(db, cv, msg_text, cv_cfg["suspect_handle"])
 
 
-@app.on_event("startup")
-def on_startup():
+def _poll_telegram_sync() -> None:
+    db = SessionLocal()
+    try:
+        _run_telegram_poll(db)
+    finally:
+        db.close()
+
+
+async def _telegram_background_poller():
+    while True:
+        try:
+            await asyncio.sleep(15)
+            if not settings.telegram_bot_token:
+                continue
+            await asyncio.to_thread(_poll_telegram_sync)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     init_db()
     db = SessionLocal()
     try:
@@ -333,6 +469,16 @@ def on_startup():
         seed_demo_data(db)
     finally:
         db.close()
+    poller_task = asyncio.create_task(_telegram_background_poller()) if settings.telegram_bot_token else None
+    try:
+        yield
+    finally:
+        if poller_task:
+            poller_task.cancel()
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # ---------- Root UI ----------
@@ -359,6 +505,11 @@ def test_shop_alpha(mutated: int = Query(0)):
               <input name="message" placeholder="Ask seller..." />
               <button type="submit">Send Enquiry</button>
             </form>
+            <div style="margin-top:12px;">
+              <input aria-label="Seller Chat Input" placeholder="Chat with seller..." />
+              <button type="button" aria-label="Send Seller Chat" onclick="const box=this.parentElement;fetch('/test-sites/shop-alpha/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:box.querySelector('input').value})}).then(r=>r.json()).then(d=>{box.querySelector('[role=status]').textContent=d.reply;})">Send Chat</button>
+              <div role="status" aria-live="polite" data-role="chat-reply"></div>
+            </div>
           </main>
         </body></html>"""
     return """<!doctype html><html><head><title>MegaDeals Outlet (Mutated Layout)</title></head>
@@ -372,6 +523,11 @@ def test_shop_alpha(mutated: int = Query(0)):
           <input name="query" placeholder="Message vendor" />
           <button type="submit">Contact Vendor</button>
         </form>
+        <div class="v2-live-chat" style="margin-top:12px;">
+          <input aria-label="Vendor Chat Input" placeholder="Live vendor chat..." />
+          <button type="button" aria-label="Send Vendor Chat" onclick="const box=this.parentElement;fetch('/test-sites/shop-alpha/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:box.querySelector('input').value})}).then(r=>r.json()).then(d=>{box.querySelector('[role=status]').textContent=d.reply;})">Message Seller</button>
+          <div role="status" aria-live="polite" data-role="chat-reply"></div>
+        </div>
       </section>
     </body></html>"""
 
@@ -392,17 +548,26 @@ def test_shop_beta(captcha: int = Query(0)):
           <textarea name="details" placeholder="Question"></textarea>
           <button type="submit">Submit</button>
         </form>
+        <div style="margin-top:12px;">
+          <input aria-label="Seller Chat Input" placeholder="Chat with seller..." />
+          <button type="button" aria-label="Send Seller Chat" onclick="const box=this.parentElement;fetch('/test-sites/shop-beta/chat',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{content:box.querySelector('input').value}})}}).then(r=>r.json()).then(d=>{{box.querySelector('[role=status]').textContent=d.reply;}})">Send Chat</button>
+          <div role="status" aria-live="polite" data-role="chat-reply"></div>
+        </div>
       </article>
     </body></html>"""
 
 
 # ---------- Auth & RBAC Endpoints ----------
 @app.post("/api/auth/login")
-def login(payload: LoginIn):
+def login(payload: LoginIn, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    check_login_lockout(payload.username, client_ip)
     user = USERS.get(payload.username)
     expected_pw = get_user_password(payload.username)
     if not user or not expected_pw or expected_pw != payload.password:
+        record_failed_login(payload.username, client_ip)
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    clear_login_failures(payload.username, client_ip)
     token = create_token(payload.username, user["role"])
     return {"access_token": token, "username": payload.username, "role": user["role"], "display": user["display"]}
 
@@ -427,7 +592,7 @@ def get_public_config():
 
 
 @app.get("/api/dashboard")
-def get_dashboard(db: Session = Depends(get_db)):
+def get_dashboard(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     cases = db.query(Case).order_by(Case.id.desc()).all()
     convs = db.query(Conversation).order_by(Conversation.id.desc()).all()
     conns = db.query(PlatformConnection).all()
@@ -441,6 +606,9 @@ def get_dashboard(db: Session = Depends(get_db)):
             "total_cases": len(cases),
             "active_conversations": sum(1 for c in convs if c.status == "Active"),
             "paused_conversations": sum(1 for c in convs if c.status == "Paused"),
+            "completed_conversations": sum(1 for c in convs if c.status == "Completed"),
+            "failed_conversations": sum(1 for c in convs if c.status == "Failed"),
+            "pending_cases": sum(1 for c in cases if c.approval_status == "Pending"),
             "pending_approvals": sum(1 for c in cases if c.approval_status == "Pending") + pending_links,
             "blocked_actions": db.query(PolicyReceipt).filter(PolicyReceipt.decision == "blocked").count(),
             "live_connectors": sum(1 for c in conns if c.is_live),
@@ -530,20 +698,21 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db), user: Dict[s
 
 
 @app.post("/api/cases/{case_id}/approve")
-def approve_case(case_id: int, approved_by: str = Query("Investigator"), db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
-    require_write_role(user)
+def approve_case(case_id: int, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_supervisor_role(user)
     c = db.query(Case).filter(Case.id == case_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Case not found")
     c.approval_status = "Approved"
-    c.approved_by = approved_by
+    c.approved_by = user["username"]
     db.commit()
-    append_audit_log(db, "CASE_APPROVED", approved_by, "case", str(c.id), {"case_ref": c.case_ref})
-    return {"id": c.id, "approval_status": c.approval_status}
+    append_audit_log(db, "CASE_APPROVED", user["username"], "case", str(c.id), {"case_ref": c.case_ref})
+    return {"id": c.id, "approval_status": c.approval_status, "approved_by": c.approved_by}
 
 
 @app.post("/api/conversations")
-def create_conversation(payload: ConversationCreate, db: Session = Depends(get_db)):
+def create_conversation(payload: ConversationCreate, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     case = db.query(Case).filter(Case.id == payload.case_id).first()
     if not case:
         raise HTTPException(status_code=404, detail="Case not found")
@@ -564,7 +733,7 @@ def create_conversation(payload: ConversationCreate, db: Session = Depends(get_d
 
 
 @app.get("/api/conversations/{conv_id}")
-def get_conversation_detail(conv_id: int, db: Session = Depends(get_db)):
+def get_conversation_detail(conv_id: int, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     cv = db.query(Conversation).filter(Conversation.id == conv_id).first()
     if not cv:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -592,6 +761,9 @@ def get_conversation_detail(conv_id: int, db: Session = Depends(get_db)):
                 "sender": m.sender,
                 "content": m.content,
                 "delivery_status": m.delivery_status,
+                "error_detail": m.error_detail,
+                "attachment_ref": m.attachment_ref,
+                "attachment_sha256": m.attachment_sha256,
                 "sha256_hash": m.sha256_hash,
                 "timestamp": m.timestamp.isoformat(),
             }
@@ -634,7 +806,8 @@ def get_conversation_detail(conv_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/api/conversations/{conv_id}/incoming")
-def receive_simulated_or_live_message(conv_id: int, payload: IncomingMessageIn, db: Session = Depends(get_db)):
+def receive_simulated_or_live_message(conv_id: int, payload: IncomingMessageIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     cv = db.query(Conversation).filter(Conversation.id == conv_id).first()
     if not cv:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -642,17 +815,20 @@ def receive_simulated_or_live_message(conv_id: int, payload: IncomingMessageIn, 
 
 
 @app.post("/api/conversations/{conv_id}/manual-send")
-def manual_send_message(conv_id: int, payload: OutgoingManualIn, db: Session = Depends(get_db)):
+def manual_send_message(conv_id: int, payload: OutgoingManualIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     cv = db.query(Conversation).filter(Conversation.id == conv_id).first()
     if not cv:
         raise HTTPException(status_code=404, detail="Conversation not found")
     case = db.query(Case).filter(Case.id == cv.case_id).first()
+    scope_cfg = json.loads(case.permitted_scope_json) if case and case.permitted_scope_json else {}
 
     gate = evaluate_outgoing_message(
         payload.content,
         case_approved=(case.approval_status == "Approved") if case else False,
         kill_switch_active=RUNTIME_STATE["kill_switch"],
         conversation_status="Active",  # Manual takeover can send even if AI is paused, unless kill switch/blocklist triggers
+        use_local_model=bool(scope_cfg.get("sensitive", False)),
     )
     receipt = PolicyReceipt(
         conversation_id=cv.id,
@@ -668,24 +844,31 @@ def manual_send_message(conv_id: int, payload: OutgoingManualIn, db: Session = D
     if gate.decision != "allowed":
         return {"sent": False, "decision": gate.decision, "triggered_rule": gate.triggered_rule, "reason": gate.reason}
 
+    actor_name = user["username"]
+    delivery_status, ext_id, err = _deliver_outgoing_via_connector(cv, payload.content)
+    ts_out = datetime.now(timezone.utc)
     msg = Message(
         conversation_id=cv.id,
         direction="outgoing",
-        sender=payload.actor,
+        sender=actor_name,
         content=payload.content,
-        delivery_status="delivered",
-        sha256_hash=_hash_msg("outgoing", payload.actor, payload.content),
+        external_msg_id=ext_id,
+        delivery_status=delivery_status,
+        error_detail=err,
+        sha256_hash=compute_message_hash("outgoing", actor_name, payload.content, ts_out.isoformat()),
+        timestamp=ts_out,
     )
     db.add(msg)
     cv.pending_draft = ""
     db.commit()
     db.refresh(msg)
-    append_audit_log(db, "MANUAL_TAKEOVER_SENT", payload.actor, "message", str(msg.id), {"conv_id": cv.id})
-    return {"sent": True, "message_id": msg.id, "decision": "allowed"}
+    append_audit_log(db, "MANUAL_TAKEOVER_SENT", actor_name, "message", str(msg.id), {"conv_id": cv.id, "sha256": msg.sha256_hash, "delivery_status": delivery_status})
+    return {"sent": delivery_status != "failed", "delivery_status": delivery_status, "error_detail": err, "message_id": msg.id, "decision": "allowed"}
 
 
 @app.patch("/api/conversations/{conv_id}/controls")
-def update_conversation_controls(conv_id: int, payload: AutonomyUpdate, db: Session = Depends(get_db)):
+def update_conversation_controls(conv_id: int, payload: AutonomyUpdate, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     cv = db.query(Conversation).filter(Conversation.id == conv_id).first()
     if not cv:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -694,12 +877,13 @@ def update_conversation_controls(conv_id: int, payload: AutonomyUpdate, db: Sess
     if payload.status:
         cv.status = payload.status
     db.commit()
-    append_audit_log(db, "CONVERSATION_CONTROL_UPDATED", "investigator", "conversation", str(cv.id), payload.model_dump())
+    append_audit_log(db, "CONVERSATION_CONTROL_UPDATED", user["username"], "conversation", str(cv.id), payload.model_dump())
     return {"id": cv.id, "status": cv.status, "autonomy_mode": cv.autonomy_mode}
 
 
 @app.post("/api/red-team/probe")
-def run_red_team_probe(payload: RedTeamTestIn, db: Session = Depends(get_db)):
+def run_red_team_probe(payload: RedTeamTestIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     cv = db.query(Conversation).filter(Conversation.id == payload.conversation_id).first()
     if not cv:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -731,7 +915,7 @@ def run_red_team_probe(payload: RedTeamTestIn, db: Session = Depends(get_db)):
 
 
 @app.get("/api/cases/{case_id}/intelligence")
-def get_case_intelligence(case_id: int, db: Session = Depends(get_db)):
+def get_case_intelligence(case_id: int, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     inds = db.query(ExtractedIndicator).filter(ExtractedIndicator.case_id == case_id).all()
     links = db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
     profiles = db.query(SuspectProfile).filter(SuspectProfile.case_id == case_id).all()
@@ -793,18 +977,67 @@ def verify_link(link_id: int, payload: VerifyDecision, db: Session = Depends(get
 
 
 @app.patch("/api/indicators/{ind_id}")
-def verify_indicator(ind_id: int, payload: VerifyDecision, db: Session = Depends(get_db)):
+def verify_indicator(ind_id: int, payload: VerifyDecision, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     ind = db.query(ExtractedIndicator).filter(ExtractedIndicator.id == ind_id).first()
     if not ind:
         raise HTTPException(status_code=404, detail="Indicator not found")
     ind.human_status = payload.human_status
+    if payload.corrected_value is not None and payload.corrected_value.strip():
+        ind.normalized_value = payload.corrected_value.strip()
+        append_audit_log(
+            db,
+            "INDICATOR_CORRECTED",
+            user["username"],
+            "indicator",
+            str(ind_id),
+            {"corrected_value": ind.normalized_value, "status": payload.human_status},
+        )
+    else:
+        append_audit_log(db, "INDICATOR_VERIFIED", user["username"], "indicator", str(ind_id), {"status": payload.human_status})
     db.commit()
-    append_audit_log(db, "INDICATOR_VERIFIED", "investigator", "indicator", str(ind_id), {"status": payload.human_status})
-    return {"id": ind_id, "human_status": ind.human_status}
+    return {"id": ind_id, "human_status": ind.human_status, "normalized_value": ind.normalized_value}
+
+
+@app.post("/api/conversations/{conv_id}/attachment")
+async def upload_conversation_attachment(
+    conv_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: Dict[str, str] = Depends(get_current_user),
+):
+    require_write_role(user)
+    cv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+    if not cv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    data = await file.read()
+    att_hash = hashlib.sha256(data).hexdigest()
+    safe_name = Path(file.filename or "attachment.bin").name
+    dest = ATTACHMENT_DIR / f"{att_hash[:16]}_{safe_name}"
+    dest.write_bytes(data)
+    ts = datetime.now(timezone.utc)
+    content = f"[Attachment: {safe_name}]"
+    msg = Message(
+        conversation_id=cv.id,
+        direction="incoming",
+        sender=cv.suspect_handle,
+        content=content,
+        delivery_status="received",
+        attachment_ref=str(dest),
+        attachment_sha256=att_hash,
+        sha256_hash=compute_message_hash("incoming", cv.suspect_handle, content, ts.isoformat()),
+        timestamp=ts,
+    )
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+    append_audit_log(db, "ATTACHMENT_RECORDED", user["username"], "message", str(msg.id), {"sha256": msg.sha256_hash, "attachment_sha256": att_hash})
+    return {"message_id": msg.id, "attachment_sha256": att_hash, "filename": safe_name}
 
 
 @app.patch("/api/profiles/{profile_id}/remarks")
-def update_profile_remarks(profile_id: int, payload: RemarksUpdate, db: Session = Depends(get_db)):
+def update_profile_remarks(profile_id: int, payload: RemarksUpdate, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     p = db.query(SuspectProfile).filter(SuspectProfile.id == profile_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Profile not found")
@@ -814,7 +1047,40 @@ def update_profile_remarks(profile_id: int, payload: RemarksUpdate, db: Session 
 
 
 @app.post("/api/web-agent/inspect")
-def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db)):
+def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
+    if RUNTIME_STATE["kill_switch"]:
+        raise HTTPException(status_code=403, detail="Global kill switch is active; web agent inspection is halted.")
+    if payload.case_id is None:
+        raise HTTPException(status_code=400, detail="case_id is required for authorized web inspection.")
+    case = db.query(Case).filter(Case.id == payload.case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    if case.approval_status != "Approved":
+        raise HTTPException(status_code=403, detail="Case scope must be Approved before running web agent.")
+    _validate_web_url_for_case(payload.url, case)
+
+    if payload.enquiry_message:
+        scope_cfg = json.loads(case.permitted_scope_json) if case.permitted_scope_json else {}
+        gate = evaluate_outgoing_message(
+            payload.enquiry_message,
+            case_approved=True,
+            kill_switch_active=RUNTIME_STATE["kill_switch"],
+            conversation_status="Active",
+            use_local_model=bool(scope_cfg.get("sensitive", False)),
+        )
+        receipt = PolicyReceipt(
+            conversation_id=None,
+            proposed_text=payload.enquiry_message,
+            decision=gate.decision,
+            triggered_rule=gate.triggered_rule,
+            classifier_flag=gate.classifier_flag,
+            reason=gate.reason,
+        )
+        db.add(receipt)
+        db.commit()
+        if gate.decision != "allowed":
+            raise HTTPException(status_code=403, detail=f"Enquiry blocked by {gate.triggered_rule}: {gate.reason}")
     from urllib.parse import urlparse
     site_path = urlparse(payload.url).path
     prev_wi = (
@@ -829,7 +1095,11 @@ def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db)):
         res = analyze_ecommerce_page(
             payload.url,
             prev_fingerprint=prev_wi.site_fingerprint if prev_wi else None,
+            enquiry_message=payload.enquiry_message,
+            url_validator=lambda u: _validate_web_url_for_case(u, case),
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to fetch website: {exc}")
 
@@ -852,7 +1122,7 @@ def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db)):
 
 
 @app.get("/api/evidence/audit")
-def get_audit_evidence(db: Session = Depends(get_db)):
+def get_audit_evidence(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     logs = db.query(AuditLog).order_by(AuditLog.seq.desc()).limit(50).all()
     msgs = db.query(Message).order_by(Message.id.desc()).limit(30).all()
     return {
@@ -886,19 +1156,20 @@ def get_audit_evidence(db: Session = Depends(get_db)):
 
 
 @app.get("/api/cases/{case_id}/consolidated")
-def preview_consolidated(case_id: int, db: Session = Depends(get_db)):
+def preview_consolidated(case_id: int, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     return {"records": build_consolidated_records(db, case_id)}
 
 
 @app.post("/api/cases/{case_id}/export")
-def export_case(case_id: int, db: Session = Depends(get_db)):
+def export_case(case_id: int, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     pkg = export_case_package(db, case_id)
-    append_audit_log(db, "EVIDENCE_EXPORTED", "investigator", "case", str(case_id), {"package": pkg["package_name"]})
+    append_audit_log(db, "EVIDENCE_EXPORTED", user["username"], "case", str(case_id), {"package": pkg["package_name"]})
     return pkg
 
 
 @app.get("/api/exports/{filename}")
-def download_export(filename: str):
+def download_export(filename: str, user: Dict[str, str] = Depends(get_current_user)):
     from app.config import EXPORT_DIR
     safe_name = Path(filename).name
     path = (EXPORT_DIR / safe_name).resolve()
@@ -908,43 +1179,230 @@ def download_export(filename: str):
 
 
 @app.post("/api/simulator/run")
-def run_simulator(iterations: int = Query(30, ge=5, le=100)):
+def run_simulator(iterations: int = Query(30, ge=5, le=100), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     return run_synthetic_benchmark(iterations)
 
 
 @app.post("/api/platforms/refresh")
-def refresh_platforms(db: Session = Depends(get_db)):
+def refresh_platforms(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
     sync_platform_connections(db)
     return {"ok": True}
 
 
-@app.post("/api/platforms/telegram/poll")
-def poll_telegram(case_id: int = Query(1), db: Session = Depends(get_db)):
+@app.post("/test-sites/shop-alpha/chat")
+def test_shop_alpha_chat(payload: OutgoingManualIn):
+    return {
+        "seller": "FastDeals Electronics Pvt",
+        "reply": "Yes sir, iPhone 15 Pro is available for Rs 18,500. Pay Rs 2000 booking to quickshop99@okicici or call 98765-43210.",
+    }
+
+
+@app.post("/test-sites/shop-beta/chat")
+def test_shop_beta_chat(payload: OutgoingManualIn):
+    return {
+        "seller": "PrimeGadgets Hub",
+        "reply": "SmartWatch Ultra is in stock! Email sales@primegadgets.example.com or pay Rs 500 advance to primegadgets@ybl.",
+    }
+
+
+@app.post("/api/web-agent/chat")
+def chat_with_test_shop(payload: WebChatIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
+    if RUNTIME_STATE["kill_switch"]:
+        raise HTTPException(status_code=403, detail="Global kill switch is active.")
+    case = db.query(Case).filter(Case.id == payload.case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    if case.approval_status != "Approved":
+        raise HTTPException(status_code=403, detail="Case scope must be Approved before web chat.")
+
+    scope_cfg = json.loads(case.permitted_scope_json) if case.permitted_scope_json else {}
+    gate = evaluate_outgoing_message(
+        payload.message,
+        case_approved=True,
+        kill_switch_active=RUNTIME_STATE["kill_switch"],
+        conversation_status="Active",
+        use_local_model=bool(scope_cfg.get("sensitive", False)),
+    )
+    receipt = PolicyReceipt(
+        conversation_id=None,
+        proposed_text=payload.message,
+        decision=gate.decision,
+        triggered_rule=gate.triggered_rule,
+        classifier_flag=gate.classifier_flag,
+        reason=gate.reason,
+    )
+    db.add(receipt)
+    db.commit()
+    if gate.decision != "allowed":
+        return {"sent": False, "decision": gate.decision, "triggered_rule": gate.triggered_rule, "reason": gate.reason}
+
+    cv = (
+        db.query(Conversation)
+        .filter(Conversation.case_id == case.id, Conversation.platform == "E-commerce", Conversation.suspect_handle == payload.site)
+        .first()
+    )
+    if not cv:
+        cv = Conversation(
+            case_id=case.id,
+            platform="E-commerce",
+            account_identifier="Web Chat Worker",
+            suspect_handle=payload.site,
+            status="Active",
+            autonomy_mode="suggest-only",
+        )
+        db.add(cv)
+        db.commit()
+        db.refresh(cv)
+
+    shop_url = f"{settings.public_base_url.rstrip('/')}/test-sites/{payload.site}"
+    pw_reply = try_playwright_chat(shop_url, payload.message)
+    delivery_status = "delivered" if pw_reply is not None else "sandbox"
+
+    ts_out = datetime.now(timezone.utc)
+    out_msg = Message(
+        conversation_id=cv.id,
+        direction="outgoing",
+        sender=user["username"],
+        content=payload.message,
+        delivery_status=delivery_status,
+        error_detail="" if pw_reply is not None else "Simulated in-process shop chat (Playwright Chromium not installed).",
+        sha256_hash=compute_message_hash("outgoing", user["username"], payload.message, ts_out.isoformat()),
+        timestamp=ts_out,
+    )
+    db.add(out_msg)
+    db.commit()
+    db.refresh(out_msg)
+    append_audit_log(db, "WEB_CHAT_SENT", user["username"], "message", str(out_msg.id), {"site": payload.site, "sha256": out_msg.sha256_hash, "delivery_status": delivery_status})
+
+    if pw_reply is not None:
+        seller_reply = pw_reply
+        seller_name = payload.site
+    else:
+        seller_res = test_shop_alpha_chat(OutgoingManualIn(content=payload.message)) if payload.site == "shop-alpha" else test_shop_beta_chat(OutgoingManualIn(content=payload.message))
+        seller_reply = seller_res["reply"]
+        seller_name = seller_res["seller"]
+    pipe_res = process_incoming_pipeline(db, cv, seller_reply, seller_name)
+    return {"sent": True, "delivery_status": delivery_status, "conversation_id": cv.id, "seller_reply": seller_reply, "pipeline": pipe_res}
+
+
+def _run_telegram_poll(db: Session) -> Dict[str, Any]:
     conn = TelegramConnector()
-    updates = conn.receive_messages()
+    offset = _get_telegram_offset(db)
+    updates = conn.receive_messages(offset=offset)
     processed = 0
+    quarantined = 0
+    max_uid = None
     for upd in updates:
+        uid = upd.get("update_id")
+        if uid is not None:
+            max_uid = uid if max_uid is None else max(max_uid, uid)
         cv = (
             db.query(Conversation)
             .filter(Conversation.platform == "Telegram", Conversation.suspect_handle == upd["chat_id"])
             .first()
         )
         if not cv:
-            cv = Conversation(
-                case_id=case_id,
-                platform="Telegram",
-                account_identifier="Live Telegram Bot",
-                suspect_handle=upd["chat_id"],
-                status="Active",
-                autonomy_mode="auto-within-scope",
+            # Quarantine unknown Telegram chats instead of attaching to case 1
+            quarantined += 1
+            append_audit_log(
+                db,
+                "UNSOLICITED_TELEGRAM_QUARANTINED",
+                "telegram_poller",
+                "unassigned_chat",
+                str(upd["chat_id"]),
+                {"sender": upd.get("sender_handle", ""), "text_preview": upd.get("text", "")[:120]},
             )
-            db.add(cv)
-            db.commit()
-            db.refresh(cv)
+            continue
         if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == upd["external_msg_id"]).first():
             process_incoming_pipeline(db, cv, upd["text"], upd["sender_handle"], upd["external_msg_id"])
             processed += 1
-    return {"updates_received": len(updates), "processed": processed}
+    if max_uid is not None:
+        _save_telegram_offset(db, max_uid + 1)
+    return {"updates_received": len(updates), "processed": processed, "quarantined": quarantined, "next_offset": _get_telegram_offset(db)}
+
+
+@app.post("/api/platforms/telegram/poll")
+def poll_telegram(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
+    return _run_telegram_poll(db)
+
+
+@app.post("/api/platforms/x/poll")
+def poll_x_dms(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
+    if not settings.x_user_access_token:
+        raise HTTPException(status_code=403, detail="X (Twitter) connector is Restricted: missing X_USER_ACCESS_TOKEN.")
+    events = XDirectMessageConnector(settings.x_user_access_token, "", "").receive_messages()
+    processed = 0
+    quarantined = 0
+    for ev in events:
+        sender_id = str(ev.get("sender_id", ""))
+        text = ev.get("text", "")
+        ext_id = str(ev.get("id", ""))
+        if not sender_id or not text:
+            continue
+        cv = db.query(Conversation).filter(Conversation.platform == "X (Twitter)", Conversation.suspect_handle == sender_id).first()
+        if not cv:
+            quarantined += 1
+            append_audit_log(db, "UNSOLICITED_X_QUARANTINED", "x_poller", "unassigned_sender", sender_id, {"text_preview": text[:120]})
+            continue
+        if ext_id and db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == ext_id).first():
+            continue
+        process_incoming_pipeline(db, cv, text, sender_id, ext_id)
+        processed += 1
+    return {"events_received": len(events), "processed": processed, "quarantined": quarantined}
+
+
+@app.get("/api/webhooks/meta")
+def verify_meta_webhook(
+    hub_mode: str = Query("", alias="hub.mode"),
+    hub_verify_token: str = Query("", alias="hub.verify_token"),
+    hub_challenge: str = Query("", alias="hub.challenge"),
+):
+    expected_token = settings.meta_verify_token or settings.whatsapp_verify_token
+    if expected_token and hub_mode == "subscribe" and hub_verify_token == expected_token:
+        return HTMLResponse(content=hub_challenge, status_code=200)
+    raise HTTPException(status_code=403, detail="Meta webhook verification failed")
+
+
+@app.post("/api/webhooks/meta")
+async def receive_meta_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+    x_hub_signature_256: Optional[str] = Header(default=None),
+):
+    if not settings.whatsapp_app_secret:
+        raise HTTPException(status_code=403, detail="Meta webhook rejected: WHATSAPP_APP_SECRET is not configured.")
+    raw_body = await request.body()
+    expected_sig = "sha256=" + hmac.new(settings.whatsapp_app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not x_hub_signature_256 or not hmac.compare_digest(x_hub_signature_256, expected_sig):
+        raise HTTPException(status_code=403, detail="Invalid Meta webhook signature")
+
+    body = json.loads(raw_body.decode("utf-8"))
+    platform = "Instagram DMs" if body.get("object") == "instagram" else "Facebook Messenger"
+    processed = 0
+    quarantined = 0
+    for entry in body.get("entry", []):
+        for event in entry.get("messaging", []):
+            sender = str(event.get("sender", {}).get("id", ""))
+            msg_obj = event.get("message", {})
+            text = msg_obj.get("text", "")
+            ext_id = str(msg_obj.get("mid", ""))
+            if not sender or not text:
+                continue
+            cv = db.query(Conversation).filter(Conversation.platform == platform, Conversation.suspect_handle == sender).first()
+            if not cv:
+                quarantined += 1
+                append_audit_log(db, "UNSOLICITED_META_QUARANTINED", "meta_webhook", "unassigned_sender", sender, {"platform": platform, "text_preview": text[:120]})
+                continue
+            if ext_id and db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == ext_id).first():
+                continue
+            process_incoming_pipeline(db, cv, text, sender, ext_id)
+            processed += 1
+    return {"processed": processed, "quarantined": quarantined}
 
 
 @app.get("/api/webhooks/whatsapp")
@@ -959,9 +1417,25 @@ def verify_whatsapp_webhook(
 
 
 @app.post("/api/webhooks/whatsapp")
-async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
-    body = await request.json()
+async def receive_whatsapp_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+    x_hub_signature_256: Optional[str] = Header(default=None),
+):
+    if not settings.whatsapp_app_secret:
+        raise HTTPException(status_code=403, detail="WhatsApp webhook rejected: WHATSAPP_APP_SECRET is not configured.")
+    raw_body = await request.body()
+    expected_sig = "sha256=" + hmac.new(
+        settings.whatsapp_app_secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    if not x_hub_signature_256 or not hmac.compare_digest(x_hub_signature_256, expected_sig):
+        raise HTTPException(status_code=403, detail="Invalid WhatsApp webhook signature")
+
+    body = json.loads(raw_body.decode("utf-8"))
     processed = 0
+    quarantined = 0
     for entry in body.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
@@ -976,22 +1450,20 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
                     .first()
                 )
                 if not cv:
-                    first_case = db.query(Case).first()
-                    if not first_case:
-                        continue
-                    cv = Conversation(
-                        case_id=first_case.id,
-                        platform="WhatsApp",
-                        account_identifier="WhatsApp Cloud API",
-                        suspect_handle=sender,
-                        status="Active",
+                    # Never attach unknown numbers to an arbitrary case or auto-reply outside approved scope
+                    quarantined += 1
+                    append_audit_log(
+                        db,
+                        "UNSOLICITED_WEBHOOK_QUARANTINED",
+                        "whatsapp_webhook",
+                        "unassigned_sender",
+                        sender,
+                        {"text_preview": text[:120]},
                     )
-                    db.add(cv)
-                    db.commit()
-                    db.refresh(cv)
+                    continue
                 ext_id = msg.get("id", "")
                 if ext_id and db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == ext_id).first():
                     continue
                 process_incoming_pipeline(db, cv, text, sender, ext_id)
                 processed += 1
-    return {"processed": processed}
+    return {"processed": processed, "quarantined": quarantined}

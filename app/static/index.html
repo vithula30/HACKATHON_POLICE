@@ -43,11 +43,7 @@
           <p id="screen-subtitle" class="muted">Supervised, tamper-evident cybercrime investigation command center</p>
         </div>
         <div class="topbar-actions">
-          <select id="role-select" class="select-input" style="width:auto;min-width:140px;" title="Active RBAC Role">
-            <option value="investigator">Role: Investigator</option>
-            <option value="supervisor">Role: Supervisor</option>
-            <option value="viewer">Role: Viewer (Read-Only)</option>
-          </select>
+          <button id="auth-btn" class="btn btn-secondary" onclick="openLoginPrompt()">Login</button>
           <button id="refresh-btn" class="btn btn-secondary">Refresh</button>
           <button id="kill-switch-btn" class="btn btn-danger">Global Kill Switch: OFF</button>
         </div>
@@ -57,6 +53,14 @@
     </main>
   </div>
 
+  <div id="login-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.65);display:grid;place-items:center;z-index:999;">
+    <div class="card" style="width:360px;max-width:92vw;">
+      <div class="card-title"><span>Investigator Sign In</span><button class="btn btn-secondary btn-sm" onclick="closeLoginModal()">X</button></div>
+      <div class="form-row"><label>Username</label><input id="login-user" class="input" placeholder="investigator / supervisor / viewer" /></div>
+      <div class="form-row"><label>Password</label><input id="login-pass" type="password" class="input" placeholder="Enter password" /></div>
+      <button class="btn btn-primary" style="width:100%;" onclick="submitLogin()">Sign In</button>
+    </div>
+  </div>
   <div id="toast" class="toast hidden"></div>
   <script src="/static/app.js"></script>
 </body>

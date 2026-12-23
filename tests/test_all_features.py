@@ -13,6 +13,7 @@ from app.connectors.web_agent import analyze_ecommerce_page
 from app.database import init_db
 from app.main import app
 from scripts.verify_package import verify_package
+from tests.conftest import auth_headers
 
 
 def test_sec_3_1_policy_gate_all_rules():
@@ -56,6 +57,7 @@ def test_sec_3_6_privacy_firewall_and_login_hard_stop():
 def test_sec_9_full_10_step_demonstration_plan(tmp_path):
     init_db()
     with TestClient(app) as client:
+        client.headers.update(auth_headers("supervisor"))
         # Step 1: Create new case & Step 3: Approve scope
         case_ref = "DEMO-FULL-CHECK-01"
         dash = client.get("/api/dashboard").json()
@@ -116,8 +118,9 @@ def test_sec_9_full_10_step_demonstration_plan(tmp_path):
         )
         assert inc2.status_code == 200
         intel = client.get(f"/api/cases/{case_id}/intelligence").json()
-        assert len(intel["links"]) >= 1
-        link = intel["links"][0]
+        tier1_links = [l for l in intel["links"] if l["tier"] == "Tier 1"]
+        assert len(tier1_links) >= 1
+        link = tier1_links[0]
         assert link["tier"] == "Tier 1"
         assert len(link["innocent_explanation"]) > 10
 

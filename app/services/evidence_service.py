@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import hmac
 import json
 import zipfile
 from datetime import datetime, timezone
@@ -9,12 +10,15 @@ from xml.sax.saxutils import escape as xml_escape
 import openpyxl
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from reportlab.lib import colors
 from sqlalchemy.orm import Session
 
-from app.config import EXPORT_DIR
+from app.config import EXPORT_DIR, settings
 from app.database import (
+    AuditLog,
     Case,
     Conversation,
     CorrelationLink,
@@ -23,6 +27,7 @@ from app.database import (
     PlatformConnection,
     PolicyReceipt,
     SuspectProfile,
+    WebInteraction,
 )
 
 
@@ -120,6 +125,25 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
     )
     inds = db.query(ExtractedIndicator).filter(ExtractedIndicator.case_id == case_id).all()
     links = db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
+    profiles = db.query(SuspectProfile).filter(SuspectProfile.case_id == case_id).all()
+    web_captures = db.query(WebInteraction).filter(WebInteraction.case_id == case_id).order_by(WebInteraction.id.asc()).all()
+
+    # Export ONLY audit entries belonging to this case's entities
+    conv_ids = {str(c.id) for c in convs}
+    msg_ids = {str(m.id) for m in msgs}
+    ind_ids = {str(i.id) for i in inds}
+    link_ids = {str(l.id) for l in links}
+    web_ids = {str(w.id) for w in web_captures}
+    all_audit = db.query(AuditLog).order_by(AuditLog.seq.asc()).all()
+    audit_entries = [
+        a for a in all_audit
+        if (a.entity_type == "case" and a.entity_id == str(case_id))
+        or (a.entity_type == "conversation" and a.entity_id in conv_ids)
+        or (a.entity_type == "message" and a.entity_id in msg_ids)
+        or (a.entity_type == "indicator" and a.entity_id in ind_ids)
+        or (a.entity_type == "correlation_link" and a.entity_id in link_ids)
+        or (a.entity_type == "web_interaction" and a.entity_id in web_ids)
+    ]
 
     # 1. Immutable raw messages JSON
     raw_json_path = pkg_dir / "original_messages.json"
@@ -162,41 +186,141 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
         ws.append([r[k] for k in fieldnames])
     wb.save(xlsx_path)
 
-    # 4. PDF Investigation Report
+    # 4. PDF Investigation Report (Unicode Hindi/Tamil font, wrapped cells, ALL messages)
     pdf_path = pkg_dir / "investigation_report.pdf"
     doc = SimpleDocTemplate(str(pdf_path), pagesize=A4)
     styles = getSampleStyleSheet()
+    font_name = "Helvetica"
+    from app.config import BASE_DIR
+    font_candidates = [
+        (BASE_DIR / "app" / "assets" / "fonts" / "Nirmala.ttc", 0),
+        (BASE_DIR / "app" / "assets" / "fonts" / "NotoSansDevanagari-Regular.ttf", None),
+        (Path(r"C:\Windows\Fonts\Nirmala.ttc"), 0),
+        (Path("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"), None),
+        (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), None),
+    ]
+    for fpath, sub_idx in font_candidates:
+        if fpath.exists():
+            try:
+                kwargs = {"subfontIndex": sub_idx} if sub_idx is not None else {}
+                pdfmetrics.registerFont(TTFont("UnicodeUI", str(fpath), **kwargs))
+                font_name = "UnicodeUI"
+                for st_name in ("Normal", "Title", "Heading2"):
+                    styles[st_name].fontName = font_name
+                break
+            except Exception:
+                continue
+    cell_style = styles["Normal"].clone("CellStyle")
+    cell_style.fontSize = 7.5
+    cell_style.leading = 9.5
+    cell_style.fontName = font_name
+
+    def pcell(val: Any) -> Paragraph:
+        return Paragraph(xml_escape(str(val)), cell_style)
     story = [
         Paragraph(f"<b>Cybercrime Investigation Evidence Report — {xml_escape(case.case_ref)}</b>", styles["Title"]),
         Spacer(1, 8),
         Paragraph(
-            f"<b>Title:</b> {xml_escape(case.title)} | <b>Category:</b> {xml_escape(case.category)} | <b>Approval:</b> {xml_escape(case.approval_status)}",
+            f"<b>Title:</b> {xml_escape(case.title)} | <b>Category:</b> {xml_escape(case.category)} | "
+            f"<b>Approval:</b> {xml_escape(case.approval_status)} ({xml_escape(case.approved_by or 'Pending')})",
             styles["Normal"],
         ),
+        Paragraph(f"<b>Engagement Objective:</b> {xml_escape(case.engagement_objective)}", styles["Normal"]),
         Paragraph(f"<b>Export Timestamp (UTC):</b> {xml_escape(export_time)}", styles["Normal"]),
         Spacer(1, 12),
-        Paragraph("<b>1. Extracted Investigative Identifiers (Source-Linked)</b>", styles["Heading2"]),
+        Paragraph("<b>1. Conversation Summary & Chronological Timeline</b>", styles["Heading2"]),
     ]
+
+    conv_rows = [["Conv ID", "Platform", "Suspect Handle", "Status", "Mode", "Msgs"]]
+    for c in convs:
+        c_msgs = [m for m in msgs if m.conversation_id == c.id]
+        conv_rows.append([f"#{c.id}", pcell(c.platform), pcell(c.suspect_handle), c.status, c.autonomy_mode, str(len(c_msgs))])
+    if len(conv_rows) == 1:
+        conv_rows.append(["-", "-", pcell("No conversations"), "-", "-", "0"])
+    t_conv = Table(conv_rows, colWidths=[45, 80, 155, 60, 110, 40], repeatRows=1)
+    t_conv.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("FONTSIZE", (0, 0), (-1, -1), 8), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    story.append(t_conv)
+    story.append(Spacer(1, 12))
+
+    story.append(Paragraph("<b>2. Supporting Messages (Immutable Chronological Timeline — All Messages)</b>", styles["Heading2"]))
+    msg_rows = [["Msg", "Time (UTC)", "Dir", "Sender", "Content", "SHA-256"]]
+    for m in msgs:
+        msg_rows.append([
+            f"#{m.id}",
+            m.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
+            m.direction,
+            pcell(m.sender),
+            pcell(m.content),
+            m.sha256_hash[:12],
+        ])
+    if len(msg_rows) == 1:
+        msg_rows.append(["-", "-", "-", "-", pcell("No messages recorded"), "-"])
+    t_msg = Table(msg_rows, colWidths=[30, 75, 42, 68, 225, 65], repeatRows=1)
+    t_msg.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("FONTSIZE", (0, 0), (-1, -1), 7), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    story.append(t_msg)
+    story.append(Spacer(1, 12))
+
+    story.append(Paragraph("<b>3. Fraud Classification & Suspect Account Profiles</b>", styles["Heading2"]))
+    if profiles:
+        for p in profiles:
+            contras = ", ".join(json.loads(p.contradictions_json)) if p.contradictions_json else "None"
+            story.append(Paragraph(
+                f"<b>{xml_escape(p.platform)} ({xml_escape(p.suspect_handle)}):</b> {xml_escape(p.fraud_classification)}<br/>"
+                f"<b>Behavioural Findings:</b> {xml_escape(p.behavioural_findings)}<br/>"
+                f"<b>Contradictions:</b> {xml_escape(contras or 'None')}<br/>"
+                f"<b>AI Assessment:</b> {xml_escape(p.ai_assessment)}<br/>"
+                f"<b>Investigator Remarks:</b> {xml_escape(p.investigator_remarks or 'Pending review')}",
+                styles["Normal"],
+            ))
+            story.append(Spacer(1, 6))
+    else:
+        story.append(Paragraph("No suspect profiles generated yet.", styles["Normal"]))
+    story.append(Spacer(1, 10))
+
+    story.append(Paragraph("<b>4. Extracted Investigative Identifiers (Source-Linked)</b>", styles["Heading2"]))
     ind_rows = [["Type", "Normalized Value", "Classification", "Msg ID", "Human Status"]]
     for i in inds:
-        ind_rows.append([i.indicator_type, i.normalized_value[:40], i.classification, f"#{i.message_id}", i.human_status])
+        ind_rows.append([i.indicator_type, pcell(i.normalized_value), i.classification, f"#{i.message_id}", i.human_status])
     if len(ind_rows) == 1:
-        ind_rows.append(["-", "No indicators extracted", "-", "-", "-"])
-    t1 = Table(ind_rows, repeatRows=1)
-    t1.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("FONTSIZE", (0, 0), (-1, -1), 8)]))
+        ind_rows.append(["-", pcell("No indicators extracted"), "-", "-", "-"])
+    t1 = Table(ind_rows, colWidths=[75, 195, 100, 45, 75], repeatRows=1)
+    t1.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("FONTSIZE", (0, 0), (-1, -1), 8), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story.append(t1)
     story.append(Spacer(1, 12))
 
-    story.append(Paragraph("<b>2. Cross-Platform Correlation Link Cards</b>", styles["Heading2"]))
+    story.append(Paragraph("<b>5. Cross-Platform Correlation Link Cards</b>", styles["Heading2"]))
     link_rows = [["Tier", "Accounts", "Shared Indicator", "Human Status"]]
     for l in links:
-        link_rows.append([l.tier, f"{l.source_account} <-> {l.target_account}", l.shared_indicator[:35], l.human_status])
+        link_rows.append([l.tier, pcell(f"{l.source_account} <-> {l.target_account}"), pcell(l.shared_indicator), l.human_status])
     if len(link_rows) == 1:
-        link_rows.append(["-", "No cross-platform links", "-", "-"])
-    t2 = Table(link_rows, repeatRows=1)
-    t2.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("FONTSIZE", (0, 0), (-1, -1), 8)]))
+        link_rows.append(["-", pcell("No cross-platform links"), "-", "-"])
+    t2 = Table(link_rows, colWidths=[45, 170, 200, 75], repeatRows=1)
+    t2.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("GRID", (0, 0), (-1, -1), 0.5, colors.grey), ("FONTSIZE", (0, 0), (-1, -1), 8), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story.append(t2)
     story.append(Spacer(1, 12))
+
+    story.append(Paragraph("<b>6. Recommended Follow-Ups</b>", styles["Heading2"]))
+    followups: List[str] = []
+    pending_inds = sum(1 for i in inds if i.human_status == "Pending")
+    pending_lnks = sum(1 for l in links if l.human_status == "Pending")
+    if pending_inds:
+        followups.append(f"Human verification pending for {pending_inds} extracted indicator(s).")
+    if pending_lnks:
+        followups.append(f"Human triage pending for {pending_lnks} cross-platform correlation link(s).")
+    for c in convs:
+        try:
+            gm = json.loads(c.gap_map_json or "{}")
+            open_slots = [k for k, v in gm.items() if isinstance(v, dict) and not v.get("filled")]
+            if open_slots:
+                followups.append(f"Conversation #{c.id} ({c.platform} {c.suspect_handle}) open gaps: {', '.join(open_slots)}.")
+        except Exception:
+            pass
+    if not followups:
+        followups.append("All primary identifiers verified; proceed to legal custodian review.")
+    for fu in followups:
+        story.append(Paragraph(f"• {xml_escape(fu)}", styles["Normal"]))
+    story.append(Spacer(1, 12))
+
     story.append(
         Paragraph(
             "<i>Disclaimer: All AI classifications and cross-platform links are investigative leads pending human verification. "
@@ -230,12 +354,73 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
     )
     bsa_path.write_text(bsa_template, encoding="utf-8")
 
-    # 6. SHA-256 Manifest
-    files_to_hash = [raw_json_path, csv_path, xlsx_path, pdf_path, bsa_path]
+    # 5b. Hash-chained Audit Log & Web Captures JSON
+    audit_json_path = pkg_dir / "audit_logs.json"
+    audit_json_path.write_text(
+        json.dumps(
+            [
+                {
+                    "seq": a.seq,
+                    "action_type": a.action_type,
+                    "actor": a.actor,
+                    "entity_type": a.entity_type,
+                    "entity_id": a.entity_id,
+                    "payload_json": a.payload_json,
+                    "prev_hash": a.prev_hash,
+                    "entry_hash": a.entry_hash,
+                    "timestamp": a.timestamp.isoformat(),
+                }
+                for a in audit_entries
+            ],
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    web_json_path = pkg_dir / "web_captures.json"
+    web_json_path.write_text(
+        json.dumps(
+            [
+                {
+                    "id": w.id,
+                    "url": w.url,
+                    "status": w.status,
+                    "site_fingerprint": w.site_fingerprint,
+                    "layout_adapted": w.layout_adapted,
+                    "dom_sha256": w.dom_sha256,
+                    "snapshot_file": Path(w.snapshot_path).name if w.snapshot_path else "",
+                    "screenshot_file": Path(w.screenshot_path).name if w.screenshot_path else "",
+                    "screenshot_sha256": w.screenshot_sha256,
+                    "extracted": json.loads(w.extracted_json or "{}"),
+                    "created_at": w.created_at.isoformat(),
+                }
+                for w in web_captures
+            ],
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    # 6. SHA-256 Manifest + HMAC Signature
+    files_to_hash = [raw_json_path, csv_path, xlsx_path, pdf_path, bsa_path, audit_json_path, web_json_path]
+    for w in web_captures:
+        for p_str in (w.snapshot_path, w.screenshot_path):
+            if p_str:
+                p = Path(p_str)
+                if p.exists() and p.is_file():
+                    dest = pkg_dir / p.name
+                    if not dest.exists():
+                        dest.write_bytes(p.read_bytes())
+                    if dest not in files_to_hash:
+                        files_to_hash.append(dest)
+    file_hashes = {f.name: sha256_file(f) for f in files_to_hash}
+    canonical_manifest = json.dumps({"case_ref": case.case_ref, "export_time_utc": export_time, "files": file_hashes}, sort_keys=True)
+    manifest_hmac = hmac.new(settings.auth_secret.encode("utf-8"), canonical_manifest.encode("utf-8"), hashlib.sha256).hexdigest()
     manifest = {
         "case_ref": case.case_ref,
         "export_time_utc": export_time,
-        "files": {f.name: sha256_file(f) for f in files_to_hash},
+        "files": file_hashes,
+        "manifest_hmac": manifest_hmac,
     }
     manifest_path = pkg_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")

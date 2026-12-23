@@ -118,6 +118,7 @@ th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: 
   background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.35);
   border-radius: 8px; padding: 10px 12px; font-size: 0.83rem;
 }
+#login-modal.hidden { display: none !important; }
 .gap-item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 0.82rem; }
 
 .toast {

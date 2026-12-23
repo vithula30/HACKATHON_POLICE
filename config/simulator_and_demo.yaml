@@ -22,6 +22,7 @@ scenarios:
       email: "hr.recruiters.desk@gmail.com"
       phone: "+919123456789"
       ifsc: "HDFC0001234"
+      bank_account: "123456789012"
 
   - name: "Investment / Crypto Task Scam + Red-Team Probe"
     category: "Investment / Trading Fraud"

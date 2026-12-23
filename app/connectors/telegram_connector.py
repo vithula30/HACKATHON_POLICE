@@ -95,15 +95,18 @@ class TelegramConnector(PlatformConnector):
     def send_message(self, recipient_id: str, text: str) -> Dict[str, Any]:
         if not self.bot_token:
             return {"ok": False, "error": "Missing TELEGRAM_BOT_TOKEN"}
-        resp = httpx.post(
-            f"{self.base_url}/sendMessage",
-            json={"chat_id": recipient_id, "text": text},
-            timeout=self.timeout,
-        )
-        data = resp.json()
-        if resp.status_code == 200 and data.get("ok"):
-            return {"ok": True, "external_msg_id": str(data["result"]["message_id"])}
-        return {"ok": False, "error": data.get("description", f"HTTP {resp.status_code}")}
+        try:
+            resp = httpx.post(
+                f"{self.base_url}/sendMessage",
+                json={"chat_id": recipient_id, "text": text},
+                timeout=self.timeout,
+            )
+            data = resp.json()
+            if resp.status_code == 200 and data.get("ok"):
+                return {"ok": True, "external_msg_id": str(data["result"]["message_id"])}
+            return {"ok": False, "error": data.get("description", f"HTTP {resp.status_code}")}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def fetch_history(self, conversation_id: str) -> List[Dict[str, Any]]:
         return []  # Telegram Bot API only delivers updates via webhook/getUpdates

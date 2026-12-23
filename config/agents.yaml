@@ -80,7 +80,7 @@ llm:
   temperature: 0.3
 
 correlation:
-  tier3_similarity_threshold: 62
+  tier3_similarity_threshold: 72
   innocent_explanations:
     phone: "Phone numbers can be recycled by telecom providers or shared by legitimate call-centre/courier staff."
     upi_id: "A shared UPI ID could belong to a third-party payment aggregator, merchant, or unwitting mule account."

@@ -29,11 +29,41 @@ class ExtractedItem:
     confidence: float
 
 
+DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+
+_NON_EMAIL_AT_WORDS = {
+    "meet", "look", "stay", "call", "shop", "buy", "visit", "available", "open",
+    "here", "office", "branch", "come", "join", "see", "wait", "live", "work",
+    "pay", "send", "be", "is", "are", "was", "were", "go", "going", "located",
+    "based", "check", "find", "register", "apply", "order", "arrive", "reach",
+    "us", "me", "them", "him", "her",
+}
+
+
 def deobfuscate_text(text: str) -> str:
-    """Normalize common scammer obfuscations like 'at', 'dot', spaced digits, and word digits."""
-    normalized = text
-    normalized = re.sub(r"\s*[\[\(]?\s*(?:at|@)\s*[\]\)]?\s*", "@", normalized, flags=re.I)
-    normalized = re.sub(r"\s*[\[\(]?\s*(?:dot|\.)\s*[\]\)]?\s*", ".", normalized, flags=re.I)
+    """Normalize common scammer obfuscations like '[at]', 'at <upi_handle>', 'hr at gmail dot com', '[dot]', spaced digits, and Hindi/word digits."""
+    normalized = text.translate(DEVANAGARI_DIGITS)
+    # Explicit [dot] / (dot) or standalone 'dot' between identifier/domain segments (run before 'at' check)
+    normalized = re.sub(r"\s*[\[\(]\s*(?:dot|\.)\s*[\]\)]\s*", ".", normalized, flags=re.I)
+    normalized = re.sub(r"(?<=[a-zA-Z0-9_-])\s+\bdot\b\s+(?=[a-zA-Z0-9_-])", ".", normalized, flags=re.I)
+    # Explicit bracketed/parenthesized [at] / (at)
+    normalized = re.sub(r"\s*[\[\(]\s*(?:at|@)\s*[\]\)]\s*", "@", normalized, flags=re.I)
+    # Standalone 'at' before a known UPI handle (e.g. 'quickshop99 at okicici')
+    upi_alt = "|".join(re.escape(h) for h in KNOWN_UPI_HANDLES) if KNOWN_UPI_HANDLES else "upi"
+    normalized = re.sub(
+        rf"(?<=[a-zA-Z0-9._-])\s+\bat\b\s+(?=(?:{upi_alt})\b)",
+        "@",
+        normalized,
+        flags=re.I,
+    )
+    # Standalone 'at' before a domain (e.g. 'hr at gmail.com', 'ravi at gmail.com'), skipping prose like 'meet at mega-deals.com'
+    normalized = re.sub(
+        r"\b([a-zA-Z0-9._-]{2,})\s+\bat\b\s+([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b",
+        lambda m: f"{m.group(1)}@{m.group(2)}" if m.group(1).lower() not in _NON_EMAIL_AT_WORDS else m.group(0),
+        normalized,
+        flags=re.I,
+    )
 
     # Convert sequences of number words into digits
     tokens = normalized.split()
@@ -83,16 +113,18 @@ def verify_base58check(addr: str) -> bool:
         return False
 
 
-def _extract_llm_claims(text: str) -> List[tuple]:
+def _extract_llm_claims(text: str, use_local_model: bool = False) -> List[tuple]:
     """Optional LLM-assisted extraction for unstructured claims behind Privacy Firewall."""
-    base_url = settings.local_llm_base_url or (settings.llm_base_url if settings.llm_api_key else "")
+    use_local = bool(settings.local_llm_base_url) and (use_local_model or not settings.llm_api_key)
+    if use_local_model and not settings.local_llm_base_url:
+        return []  # Sensitive case: never egress to external LLM
+    base_url = settings.local_llm_base_url if use_local else (settings.llm_base_url if settings.llm_api_key else "")
     if not base_url:
         return []
     try:
-        is_local = bool(settings.local_llm_base_url)
-        send_text, mapping = (text, {}) if is_local else redact_for_external_llm(text)
-        headers = {} if is_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
-        model = settings.local_llm_model if is_local else settings.llm_model
+        send_text, mapping = (text, {}) if use_local else redact_for_external_llm(text)
+        headers = {} if use_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
+        model = settings.local_llm_model if use_local else settings.llm_model
         prompt = (
             "Extract any claimed person names, organisations, locations, or advertised schemes from this message. "
             "Return JSON list of objects: [{\"type\": \"name_alias|location|organisation|product_scheme\", \"value\": \"...\"}].\n"
@@ -129,7 +161,7 @@ def normalize_phone_e164(raw: str) -> str:
     return f"+{digits}" if digits else raw
 
 
-def extract_indicators(text: str) -> List[ExtractedItem]:
+def extract_indicators(text: str, use_local_model: bool = False) -> List[ExtractedItem]:
     """Hybrid deterministic + heuristic extraction with strict source classification."""
     items: List[ExtractedItem] = []
     seen = set()
@@ -150,9 +182,9 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
                 )
             )
 
-    # 1. Phone numbers (raw + deobfuscated)
+    # 1. Phone numbers (raw + deobfuscated, including hyphenated 98765-43210)
     for source_txt, is_obf in [(text, False), (deobf, True)]:
-        for m in re.finditer(r"(?<!\d)(?:\+?91[\s\-]?)?[6-9]\d{9}\b", source_txt):
+        for m in re.finditer(r"(?<!\d)(?:\+?91[\s\-]?)?[6-9]\d{4}[\s\-]?\d{5}\b", source_txt):
             raw = m.group(0)
             norm = normalize_phone_e164(raw)
             add_item(
@@ -164,13 +196,14 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
                 0.97 if not is_obf else 0.91,
             )
 
-    # 2. UPI IDs vs Emails
+    # 2. UPI IDs vs Emails (reject false emails like look@www.shop.com)
     for source_txt in (text, deobf):
         for m in re.finditer(r"\b([a-zA-Z0-9._-]{2,})@([a-zA-Z0-9.-]{2,})\b", source_txt):
             full = m.group(0)
             handle = m.group(2).lower()
             if "." in handle:
-                # Email address
+                if handle.startswith("www."):
+                    continue
                 add_item("email", full, full.lower(), "directly_observed", "email_syntax_valid", 0.96)
             else:
                 vstatus = "upi_known_psp" if handle in KNOWN_UPI_HANDLES else "upi_syntax_valid"
@@ -202,11 +235,12 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
         vstatus = "btc_checksum_valid" if chk else "btc_format_valid"
         add_item("crypto_wallet", addr, addr, "directly_observed", vstatus, 0.98 if chk else 0.90)
 
-    # 6. URLs and Domains
-    for m in re.finditer(r"https?://[^\s<>\"']+", deobf, re.I):
-        url = m.group(0).rstrip(".,);")
-        parsed = urlparse(url)
-        add_item("url", url, url.lower(), "directly_observed", "url_parsed", 0.97)
+    # 6. URLs and Domains (including www. links)
+    for m in re.finditer(r"(?:https?://|www\.)[^\s<>\"']+", deobf, re.I):
+        raw_url = m.group(0).rstrip(".,);")
+        full_url = raw_url if raw_url.lower().startswith(("http://", "https://")) else f"https://{raw_url}"
+        parsed = urlparse(full_url)
+        add_item("url", raw_url, full_url.lower(), "directly_observed", "url_parsed", 0.97)
         if parsed.netloc:
             add_item("domain", parsed.netloc, parsed.netloc.lower(), "directly_observed", "domain_parsed", 0.97)
 
@@ -217,23 +251,22 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
 
     # 8. Unverified Claims: Names, Locations, Products/Schemes
     name_match = re.search(
-        r"\b(?:my name is|i am|this is|naam|naan)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
+        r"\b(?i:my name is|i am|this is|naam|naan)\s+(?!from\b|calling\b|your\b|the\b|a\b|an\b)([A-Z][a-z]+(?:\s+(?!from\b|in\b|at\b|on\b|for\b|with\b|and\b|to\b)[A-Z][a-z]+)?)",
         text,
-        re.I,
     )
     if name_match:
         name = name_match.group(1).strip()
-        if name.lower() not in {"calling", "from", "here", "available", "ready", "sending"}:
+        stop_words = {"calling", "from", "here", "available", "ready", "sending", "your", "bank", "team", "support", "customer", "company", "official"}
+        if not any(w.lower() in stop_words for w in name.split()):
             add_item("name_alias", name, name.title(), "unverified_claim", "self_reported_claim", 0.72)
 
-    loc_match = re.search(
+    for loc_match in re.finditer(
         r"\b(?:from|located in|office in|branch in|based in|city)\s+([A-Za-z]{3,24}(?:\s+[A-Za-z]{3,16})?)",
         text,
         re.I,
-    )
-    if loc_match:
-        loc = loc_match.group(1).strip()
-        if loc.lower() not in {"india", "this", "that", "here", "our", "the"}:
+    ):
+        loc = re.sub(r"\b(?:office|branch|desk|centre|center|team)\b", "", loc_match.group(1), flags=re.I).strip()
+        if loc and loc.lower() not in {"india", "this", "that", "here", "our", "the", "your", "my", "bank", "your bank"}:
             add_item("location", loc, loc.title(), "unverified_claim", "self_reported_claim", 0.70)
 
     # 9. AI Inference: Payment urgency / scam cue
@@ -252,7 +285,7 @@ def extract_indicators(text: str) -> List[ExtractedItem]:
         )
 
     # 10. Optional LLM-assisted extraction for unstructured claims
-    for itype, val in _extract_llm_claims(text):
+    for itype, val in _extract_llm_claims(text, use_local_model=use_local_model):
         cls = "ai_inference" if itype == "product_scheme" else "unverified_claim"
         add_item(itype, val, val.title() if itype in ("name_alias", "location") else val, cls, "llm_assisted_hybrid", 0.78)
 

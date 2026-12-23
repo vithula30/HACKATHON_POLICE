@@ -91,6 +91,8 @@ class Message(Base):
     external_msg_id = Column(String(128), default="")
     delivery_status = Column(String(32), default="delivered")
     error_detail = Column(Text, default="")
+    attachment_ref = Column(String(300), default="")
+    attachment_sha256 = Column(String(64), default="")
     sha256_hash = Column(String(64), nullable=False)
     timestamp = Column(DateTime, default=utcnow)
 
@@ -190,7 +192,16 @@ class AuditLog(Base):
     payload_json = Column(Text, nullable=False)
     prev_hash = Column(String(64), nullable=False)
     entry_hash = Column(String(64), nullable=False)
+    entry_mac = Column(String(64), default="")
     timestamp = Column(DateTime, default=utcnow)
+
+
+class SystemState(Base):
+    __tablename__ = "system_state"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(Text, default="")
+    updated_at = Column(DateTime, default=utcnow)
 
 
 def get_db():
@@ -210,4 +221,12 @@ def init_db():
             conn.exec_driver_sql("ALTER TABLE web_interactions ADD COLUMN screenshot_path VARCHAR(300) DEFAULT ''")
         if "screenshot_sha256" not in cols:
             conn.exec_driver_sql("ALTER TABLE web_interactions ADD COLUMN screenshot_sha256 VARCHAR(64) DEFAULT ''")
+        audit_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(audit_logs)").fetchall()]
+        if "entry_mac" not in audit_cols:
+            conn.exec_driver_sql("ALTER TABLE audit_logs ADD COLUMN entry_mac VARCHAR(64) DEFAULT ''")
+        msg_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(messages)").fetchall()]
+        if "attachment_ref" not in msg_cols:
+            conn.exec_driver_sql("ALTER TABLE messages ADD COLUMN attachment_ref VARCHAR(300) DEFAULT ''")
+        if "attachment_sha256" not in msg_cols:
+            conn.exec_driver_sql("ALTER TABLE messages ADD COLUMN attachment_sha256 VARCHAR(64) DEFAULT ''")
         conn.commit()

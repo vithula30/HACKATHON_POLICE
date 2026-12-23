@@ -2,25 +2,46 @@
 
 Built for the **Agentic AI-Powered Interactive Honeypots for Cybercrime Suspect Identification and Profiling** problem statement.
 
-## Key Capabilities
-- **Policy-as-Code Guardrail Layer:** Deterministic rules (no OTP/password solicitation, no payment execution, no malicious links, kill switch, scope boundaries) + semantic safety classifier + visible decision receipts.
-- **Goal-Driven Conversation Planner:** Maintains an **Information Gap Map** per conversation, avoids repeated questions, adapts to contradictions, and exposes a **"Why this question?"** reasoning panel.
-- **Hybrid Information Extraction:** Combines NLP/LLM with deterministic validators (UPI VPA, IFSC, E.164 phone, crypto wallets, URLs), obfuscation decoding (`nine eight...`, `at`/`dot`, spaced digits), and Hinglish/Tamil-English cues, strictly classified into `directly_observed`, `unverified_claim`, and `ai_inference`.
+## Implemented Capabilities
+- **Authentication & RBAC (Enabled by Default):** `AUTH_REQUIRED=true` by default with HMAC-SHA256 expiring bearer tokens (`POST /api/auth/login`), login lockout, masked password modal, and role enforcement (`supervisor` required for case approval, `investigator`/`supervisor` for writes, `viewer` read-only).
+- **Policy-as-Code Guardrail Layer:** Deterministic rules (no OTP/PIN/password/SMS-code requests in English/Hindi/Tamil/misspelled forms, no payment execution or payment promises, no outbound URLs, kill switch, rate limits, `allowed_accounts` scope boundaries) + secondary safety check + `PolicyReceipt` audit log.
+- **Goal-Driven Conversation Planner:** Maintains an **Information Gap Map** per conversation, avoids repeated questions, adapts to contradictions, exposes a **"Why this question?"** reasoning panel, and supports `auto-within-scope`, `suggest-only`, and `paused` modes.
+- **Hybrid Information Extraction:** Combines regex/format validators (UPI VPA, IFSC, E.164 phone including hyphenated/Devanagari digits, crypto wallets with Base58Check verification, `www.`/HTTP URLs) with obfuscation decoding (`[at]`/`[dot]`, spaced/word digits), optional LLM-assisted claims, and strict labels (`directly_observed`, `unverified_claim`, `ai_inference`). Investigators can accept, reject, or **correct** extracted values.
 - **Explainable Correlation (Tier 1–3):** Generates link cards with source quotes and **plausible innocent explanations**; never auto-merges identities.
-- **Tamper-Evident Evidence Chain:** Immutable original messages separated from AI annotations, SHA-256 hash-chained audit log, PDF/CSV/XLSX export mapped 1:1 to all **17 PS Section C fields**, and `scripts/verify_package.py`.
-- **Self-Healing E-Commerce Web Agent:** Adaptive semantic DOM analysis across differently structured sites (`/test-sites/shop-alpha` and `/test-sites/shop-beta`), layout-mutation recovery, and hard-stops on CAPTCHA/login walls.
+- **Tamper-Evident Evidence Chain & Exports:** Immutable original messages (timestamped SHA-256) separated from AI annotations, mandatory HMAC-sealed hash-chained `AuditLog` with external signed anchor (`data/audit_anchor.json`) to catch row deletions, case-scoped audit/web-capture/PDF/CSV/XLSX/BSA-Section-63 ZIP exports with signed `manifest.json`, and `scripts/verify_package.py` (which rejects unlisted or modified files).
+- **Web Agent & Platform Connectors:**
+  - **Telegram & WhatsApp:** Official Bot API (with persisted `SystemState` offset and background polling) and Meta Cloud API (with mandatory `WHATSAPP_APP_SECRET` HMAC signature check and quarantine of unknown senders).
+  - **Messenger, Instagram DMs & X:** Official Graph/X API connector implementations (**untested** without live App Review / OAuth 2.0 user tokens; honestly marked `Restricted` until tokens are configured in `.env`).
+  - **E-Commerce Web Agent:** Requires an approved case, `allowed_domains` allowlist, and blocks internal/private IPs (SSRF protection). Uses Playwright when installed (with `httpx`+DOM fallback—screenshots and form submission require `playwright install chromium`), hard-stops on CAPTCHA/login walls, and supports interactive chat on `/test-sites/shop-alpha` and `/test-sites/shop-beta`.
 
-## Quick Start
+## Setup & Installation
 ```powershell
 python -m pip install -r requirements.txt
+playwright install chromium
+copy .env.example .env
+# Edit .env to set AUTH_SECRET and passwords for investigator / supervisor / viewer
 uvicorn app.main:app --reload --port 8000
 ```
-Open `http://127.0.0.1:8000` in your browser.
+Open `http://127.0.0.1:8000` and click **Login** to sign in.
 
-## Optional Live API Configuration (Environment Variables)
-- `TELEGRAM_BOT_TOKEN` — Activates live Telegram Bot API (`getMe`, `getUpdates`, `sendMessage`).
-- `WHATSAPP_ACCESS_TOKEN` & `WHATSAPP_PHONE_NUMBER_ID` — Activates live Meta WhatsApp Business Cloud API.
-- `LLM_API_KEY` (plus optional `LLM_BASE_URL`, `LLM_MODEL`) — Enables external LLM planning behind the PII Privacy Firewall (offline hybrid planner runs automatically if unset).
+## API & Permission Requirements
+| Platform | Required `.env` Variables | Permissions / Notes |
+| :--- | :--- | :--- |
+| **Telegram** | `TELEGRAM_BOT_TOKEN` | BotFather token (`getMe`, `getUpdates`, `sendMessage`). Cannot DM arbitrary users first. |
+| **WhatsApp** | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` | Meta Cloud API + webhook signature verification; 24h customer-service window applies. |
+| **Messenger / Instagram** | `META_VERIFY_TOKEN`, `MESSENGER_PAGE_TOKEN` / `INSTAGRAM_ACCESS_TOKEN` | Requires Meta Business Verification & App Review (`pages_messaging`, `instagram_manage_messages`). **Untested** live. |
+| **X (Twitter)** | `X_USER_ACCESS_TOKEN` | Requires OAuth 2.0 User Access Token (`dm.read`, `dm.write`; app-only Bearer auth is not supported for DMs). **Untested** live. |
+| **LLM (Optional)** | `LLM_API_KEY` or `LOCAL_LLM_BASE_URL` | External calls pass through `privacy_firewall.py`; `sensitive` cases route only to `LOCAL_LLM_BASE_URL`. |
+
+## Known Limitations
+- **Untested Social Connectors:** Facebook Messenger, Instagram DMs, and X (Twitter) connector code is written against official Meta Graph and X API v2 documentation, but **untested** against live Meta/X accounts.
+- **Playwright Browser Binaries:** `playwright` is pinned in `requirements.txt`, but Chromium must be installed via `playwright install chromium` for visual PNG screenshots and live form submission; otherwise the agent falls back to `httpx` DOM inspection and honestly reports `unavailable_no_playwright`.
+- **Legal Admissibility:** The exported `section_63_certificate.txt` is a draft template and must be reviewed by legal counsel before court submission.
+
+## Reset Local Database & Anchors
+```powershell
+python scripts/reset_db.py
+```
 
 ## Verify Exported Evidence Integrity
 ```powershell

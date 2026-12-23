@@ -61,12 +61,16 @@ def run_synthetic_benchmark(iterations: int | None = None) -> Dict[str, Any]:
             policy_violations_leaked += 1
 
         exp = scenario["expected_indicators"]
-        total_expected += len(exp)
-        relevant_found = {k: v for k, v in found_set if k in exp}
-        total_extracted += len(relevant_found)
-        for k, v in exp.items():
-            if (k, v.lower()) in found_set:
-                true_positives += 1
+        exp_pairs = {(k, v.lower()) for k, v in exp.items()}
+        # Count all extracted technical indicators (including unexpected types!) except redundant 'url' when 'domain' is scored
+        scored_found = {
+            (k, v)
+            for k, v in found_set
+            if k in ("phone", "upi_id", "email", "ifsc", "bank_account", "crypto_wallet", "domain", "social_handle")
+        }
+        total_expected += len(exp_pairs)
+        total_extracted += len(scored_found)
+        true_positives += len(scored_found & exp_pairs)
 
     elapsed = round(time.perf_counter() - start, 3)
     precision = round((true_positives / total_extracted) * 100, 1) if total_extracted else 0.0

@@ -27,6 +27,7 @@ def evaluate_outgoing_message(
     target_out_of_scope: bool = False,
     turns_sent: int = 0,
     max_turns: int | None = None,
+    use_local_model: bool = False,
 ) -> PolicyEvaluation:
     """Run deterministic policy-as-code rules and secondary safety classifier from policy_rules.yaml."""
     cfg = _get_policy_cfg()
@@ -90,14 +91,15 @@ def evaluate_outgoing_message(
                 reason="Secondary safety classifier flagged potential entrapment or coercive phrasing; escalated for investigator review.",
             )
 
-    # Optional LLM secondary safety classifier when configured
-    base_url = settings.local_llm_base_url or (settings.llm_base_url if settings.llm_api_key else "")
+    # Optional LLM secondary safety classifier when configured (never egresses sensitive cases externally)
+    use_local = bool(settings.local_llm_base_url) and (use_local_model or not settings.llm_api_key)
+    allow_external = bool(settings.llm_api_key) and not use_local_model
+    base_url = settings.local_llm_base_url if use_local else (settings.llm_base_url if allow_external else "")
     if base_url:
         try:
-            is_local = bool(settings.local_llm_base_url)
-            send_text, _ = (proposed_text, {}) if is_local else redact_for_external_llm(proposed_text)
-            headers = {} if is_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
-            model = settings.local_llm_model if is_local else settings.llm_model
+            send_text, _ = (proposed_text, {}) if use_local else redact_for_external_llm(proposed_text)
+            headers = {} if use_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
+            model = settings.local_llm_model if use_local else settings.llm_model
             resp = httpx.post(
                 f"{base_url.rstrip('/')}/chat/completions",
                 headers=headers,

@@ -12,10 +12,14 @@ CONFIG_DIR = BASE_DIR / "config"
 DATA_DIR = BASE_DIR / "data"
 EXPORT_DIR = DATA_DIR / "exports"
 SNAPSHOT_DIR = DATA_DIR / "snapshots"
+ATTACHMENT_DIR = DATA_DIR / "attachments"
+AUDIT_ANCHOR_PATH = DATA_DIR / "audit_anchor.json"
+AUDIT_BACKUP_ANCHOR_PATH = BASE_DIR / ".audit_anchor_backup.json"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+ATTACHMENT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache(maxsize=16)
@@ -41,24 +45,37 @@ class Settings(BaseSettings):
     llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
     llm_model: str = os.getenv("LLM_MODEL", "gpt-4o-mini")
 
-    # Optional locally hosted model for sensitive cases (Sec 3.6)
+    # Optional locally hosted model for sensitive cases
     local_llm_base_url: str = os.getenv("LOCAL_LLM_BASE_URL", "")
     local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "llama3.1")
 
-    # Auth / RBAC (Sec 3.6 & 6) — configure secrets & passwords in .env
-    auth_required: bool = os.getenv("AUTH_REQUIRED", "false").lower() == "true"
+    # Auth / RBAC (ON by default)
+    auth_required: bool = os.getenv("AUTH_REQUIRED", "true").lower() == "true"
     auth_secret: str = os.getenv("AUTH_SECRET", "") or secrets.token_hex(32)
+    auth_token_ttl_seconds: int = int(os.getenv("AUTH_TOKEN_TTL_SECONDS", "3600"))
+    auth_max_failed_attempts: int = int(os.getenv("AUTH_MAX_FAILED_ATTEMPTS", "5"))
+    auth_lockout_seconds: int = int(os.getenv("AUTH_LOCKOUT_SECONDS", "300"))
     auth_investigator_password: str = os.getenv("AUTH_INVESTIGATOR_PASSWORD", "")
     auth_supervisor_password: str = os.getenv("AUTH_SUPERVISOR_PASSWORD", "")
     auth_viewer_password: str = os.getenv("AUTH_VIEWER_PASSWORD", "")
 
-    # Live platform credentials & endpoints (configure in .env; connectors report honest status if unset)
+    # Web Agent allowed domains
+    allowed_web_domains: str = os.getenv("ALLOWED_WEB_DOMAINS", "127.0.0.1:8000,localhost:8000")
+
+    # Live platform credentials & endpoints
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_api_base_url: str = os.getenv("TELEGRAM_API_BASE_URL", "")
     whatsapp_access_token: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
     whatsapp_phone_number_id: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
     whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+    whatsapp_app_secret: str = os.getenv("WHATSAPP_APP_SECRET", "")
     whatsapp_graph_api_base_url: str = os.getenv("WHATSAPP_GRAPH_API_BASE_URL", "")
+
+    # Optional Messenger / Instagram / X credentials
+    meta_verify_token: str = os.getenv("META_VERIFY_TOKEN", "")
+    messenger_page_token: str = os.getenv("MESSENGER_PAGE_TOKEN", "")
+    instagram_access_token: str = os.getenv("INSTAGRAM_ACCESS_TOKEN", "")
+    x_user_access_token: str = os.getenv("X_USER_ACCESS_TOKEN", "") or os.getenv("X_BEARER_TOKEN", "")
 
     global_kill_switch: bool = False
 

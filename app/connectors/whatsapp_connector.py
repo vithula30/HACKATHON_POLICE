@@ -79,21 +79,24 @@ class WhatsAppConnector(PlatformConnector):
     def send_message(self, recipient_id: str, text: str) -> Dict[str, Any]:
         if not self.access_token or not self.phone_number_id:
             return {"ok": False, "error": "Missing WhatsApp Cloud API credentials"}
-        resp = httpx.post(
-            f"{self.graph_base}/{self.phone_number_id}/messages",
-            headers={"Authorization": f"Bearer {self.access_token}"},
-            json={
-                "messaging_product": "whatsapp",
-                "to": recipient_id,
-                "type": "text",
-                "text": {"body": text},
-            },
-            timeout=self.timeout,
-        )
-        data = resp.json()
-        if resp.status_code in (200, 201) and data.get("messages"):
-            return {"ok": True, "external_msg_id": data["messages"][0]["id"]}
-        return {"ok": False, "error": data.get("error", {}).get("message", f"HTTP {resp.status_code}")}
+        try:
+            resp = httpx.post(
+                f"{self.graph_base}/{self.phone_number_id}/messages",
+                headers={"Authorization": f"Bearer {self.access_token}"},
+                json={
+                    "messaging_product": "whatsapp",
+                    "to": recipient_id,
+                    "type": "text",
+                    "text": {"body": text},
+                },
+                timeout=self.timeout,
+            )
+            data = resp.json()
+            if resp.status_code in (200, 201) and data.get("messages"):
+                return {"ok": True, "external_msg_id": data["messages"][0]["id"]}
+            return {"ok": False, "error": data.get("error", {}).get("message", f"HTTP {resp.status_code}")}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def fetch_history(self, conversation_id: str) -> List[Dict[str, Any]]:
         return []

@@ -9,6 +9,7 @@ from app.main import app
 from app.services.audit_service import append_audit_log, verify_audit_chain
 from app.database import SessionLocal, init_db
 from scripts.verify_package import verify_package
+from tests.conftest import auth_headers
 
 
 def test_policy_gate_blocks_otp_and_allows_safe_reply():
@@ -58,6 +59,7 @@ def test_web_agent_self_healing_and_captcha_hard_stop():
 def test_end_to_end_api_and_evidence_export_verify(tmp_path):
     init_db()
     with TestClient(app) as client:
+        client.headers.update(auth_headers("supervisor"))
         dash = client.get("/api/dashboard")
         assert dash.status_code == 200
         data = dash.json()

@@ -10,6 +10,8 @@ const state = {
   simResult: null,
   webResult: null,
   role: "investigator",
+  token: localStorage.getItem("st_token") || "",
+  username: localStorage.getItem("st_user") || "",
 };
 
 const SCREEN_META = {
@@ -41,10 +43,17 @@ function toast(msg) {
 }
 
 async function api(url, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+
   const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", "X-Role": state.role },
+    headers,
     ...opts,
   });
+  if (res.status === 401) {
+    openLoginPrompt();
+    throw new Error("Authentication required. Please sign in.");
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "Request failed");
@@ -53,7 +62,7 @@ async function api(url, opts = {}) {
 }
 
 function badge(text, type = "blue") {
-  return `<span class="badge badge-${type}">${text}</span>`;
+  return `<span class="badge badge-${type}">${escapeHtml(text)}</span>`;
 }
 
 function statusBadge(s) {
@@ -70,8 +79,13 @@ async function loadDashboard() {
   const cases = state.dashboard.cases;
   if (!state.activeCaseId && cases.length) state.activeCaseId = cases[0].id;
 
+  const authBtn = document.getElementById("auth-btn");
+  if (authBtn) {
+    authBtn.textContent = state.token ? `Logged in: ${state.username} (Logout)` : "Login";
+  }
+
   const sel = document.getElementById("global-case-select");
-  sel.innerHTML = cases.map(c => `<option value="${c.id}" ${c.id === state.activeCaseId ? "selected" : ""}>${c.case_ref} — ${c.title.slice(0, 22)}</option>`).join("");
+  sel.innerHTML = cases.map(c => `<option value="${c.id}" ${c.id === state.activeCaseId ? "selected" : ""}>${escapeHtml(c.case_ref)} — ${escapeHtml(c.title.slice(0, 22))}</option>`).join("");
 
   const caseConvs = state.dashboard.conversations.filter(c => c.case_id === state.activeCaseId);
   if ((!state.activeConvId || !caseConvs.some(c => c.id === state.activeConvId)) && caseConvs.length) {
@@ -109,10 +123,11 @@ async function render() {
 function renderHome(el) {
   const s = state.dashboard.stats;
   el.innerHTML = `
+    ${s.pending_approvals > 0 ? `<div class="why-box" style="border-color:var(--amber);color:var(--amber);"><strong>Pending Approval Alert:</strong> ${s.pending_approvals} item(s) require supervisor/investigator review (${s.pending_cases || 0} pending case(s)).</div>` : ""}
     <div class="grid-4">
       <div class="card"><div class="muted">Total Cases</div><div class="stat-val">${s.total_cases}</div></div>
-      <div class="card"><div class="muted">Active Conversations</div><div class="stat-val">${s.active_conversations}</div></div>
-      <div class="card"><div class="muted">Pending Approvals</div><div class="stat-val">${s.pending_approvals}</div></div>
+      <div class="card"><div class="muted">Active / Paused</div><div class="stat-val">${s.active_conversations} / ${s.paused_conversations}</div></div>
+      <div class="card"><div class="muted">Completed / Failed</div><div class="stat-val">${s.completed_conversations || 0} / <span style="color:var(--red)">${s.failed_conversations || 0}</span></div></div>
       <div class="card"><div class="muted">Policy Blocks</div><div class="stat-val" style="color:var(--green)">${s.blocked_actions}</div></div>
     </div>
     <div class="grid-2">
@@ -123,9 +138,9 @@ function renderHome(el) {
           <tbody>
             ${state.dashboard.conversations.map(c => `
               <tr>
-                <td>${c.platform}</td>
-                <td><code>${c.suspect_handle}</code></td>
-                <td>${c.autonomy_mode}</td>
+                <td>${escapeHtml(c.platform)}</td>
+                <td><code>${escapeHtml(c.suspect_handle)}</code></td>
+                <td>${escapeHtml(c.autonomy_mode)}</td>
                 <td>${statusBadge(c.status)}</td>
                 <td><button class="btn btn-secondary btn-sm" onclick="openConv(${c.id})">Open</button></td>
               </tr>
@@ -140,8 +155,8 @@ function renderHome(el) {
           <tbody>
             ${state.dashboard.connections.map(cn => `
               <tr>
-                <td>${cn.platform}</td>
-                <td class="muted">${cn.account_identifier}</td>
+                <td>${escapeHtml(cn.platform)}</td>
+                <td class="muted">${escapeHtml(cn.account_identifier)}</td>
                 <td>${statusBadge(cn.status)}</td>
               </tr>
             `).join("")}
@@ -206,6 +221,7 @@ function renderPlatforms(el) {
         <div style="display:flex;gap:8px;">
           <button class="btn btn-secondary btn-sm" onclick="refreshPlatforms()">Refresh Status</button>
           <button class="btn btn-primary btn-sm" onclick="pollTelegram()">Poll Live Telegram Updates</button>
+          <button class="btn btn-secondary btn-sm" onclick="pollX()">Poll X DMs</button>
         </div>
       </div>
       <table>
@@ -213,10 +229,10 @@ function renderPlatforms(el) {
         <tbody>
           ${state.dashboard.connections.map(cn => `
             <tr>
-              <td><strong>${cn.platform}</strong></td>
+              <td><strong>${escapeHtml(cn.platform)}</strong></td>
               <td>${statusBadge(cn.status)}</td>
-              <td class="muted">${cn.permissions_summary}</td>
-              <td class="muted">${cn.outstanding_requirements}</td>
+              <td class="muted">${escapeHtml(cn.permissions_summary)}</td>
+              <td class="muted">${escapeHtml(cn.outstanding_requirements)}</td>
             </tr>
           `).join("")}
         </tbody>
@@ -232,14 +248,23 @@ function renderPlatforms(el) {
       </div>
       <div class="form-row" style="flex-direction:row;gap:8px;">
         <input id="web-url-input" class="input" value="${window.location.origin}${(state.publicConfig.test_ecommerce_sites?.[0]?.path) || '/test-sites/shop-alpha'}" />
-        <button class="btn btn-primary" onclick="inspectUrl(document.getElementById('web-url-input').value)">Inspect</button>
+        <input id="web-enquiry-input" class="input" style="max-width:260px;" placeholder="Optional policy-checked enquiry..." />
+        <button class="btn btn-primary" onclick="inspectUrl(document.getElementById('web-url-input').value, document.getElementById('web-enquiry-input').value)">Inspect</button>
+      </div>
+      <div class="form-row" style="flex-direction:row;gap:8px;margin-top:8px;">
+        <select id="web-chat-site" class="select-input" style="max-width:160px;">
+          <option value="shop-alpha">Shop Alpha</option>
+          <option value="shop-beta">Shop Beta</option>
+        </select>
+        <input id="web-chat-msg" class="input" placeholder="Send chat message to test shop (saved as conversation)..." />
+        <button class="btn btn-secondary" onclick="sendWebChat()">Chat with Shop</button>
       </div>
       ${state.webResult ? `
         <div class="why-box" style="margin-top:10px;">
           <div><strong>Status:</strong> ${statusBadge(state.webResult.status)} | <strong>Layout Adapted (Self-Healed):</strong> ${state.webResult.layout_adapted ? badge("YES — Re-mapped after DOM change", "green") : badge("Initial/Unchanged", "blue")}</div>
-          <div class="muted" style="margin-top:4px;">DOM SHA-256: <code>${state.webResult.dom_sha256}</code> | Fingerprint: <code>${state.webResult.site_fingerprint}</code></div>
-          <div class="muted" style="margin-top:2px;">Screenshot SHA-256: <code>${state.webResult.screenshot_sha256 || "N/A"}</code></div>
-          <pre style="margin-top:8px;white-space:pre-wrap;font-size:0.78rem;">${JSON.stringify(state.webResult.extracted, null, 2)}</pre>
+          <div class="muted" style="margin-top:4px;">DOM SHA-256: <code>${escapeHtml(state.webResult.dom_sha256)}</code> | Fingerprint: <code>${escapeHtml(state.webResult.site_fingerprint)}</code></div>
+          <div class="muted" style="margin-top:2px;">Screenshot (${escapeHtml(state.webResult.screenshot_status || "unknown")}): <code>${escapeHtml(state.webResult.screenshot_sha256 || "None")}</code></div>
+          <pre style="margin-top:8px;white-space:pre-wrap;font-size:0.78rem;">${escapeHtml(JSON.stringify(state.webResult.extracted, null, 2))}</pre>
         </div>
       ` : ""}
     </div>
@@ -260,7 +285,7 @@ async function renderWorkspace(el) {
   el.innerHTML = `
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
       <select class="select-input" style="max-width:300px;" onchange="state.activeConvId=Number(this.value);render();">
-        ${caseConvs.map(c => `<option value="${c.id}" ${c.id === cv.id ? "selected" : ""}>${c.platform} — ${c.suspect_handle} (${c.status})</option>`).join("")}
+        ${caseConvs.map(c => `<option value="${c.id}" ${c.id === cv.id ? "selected" : ""}>${escapeHtml(c.platform)} — ${escapeHtml(c.suspect_handle)} (${escapeHtml(c.status)})</option>`).join("")}
       </select>
       <button class="btn btn-secondary btn-sm" onclick="setConvControl(${cv.id}, {status:'${cv.status === "Active" ? "Paused" : "Active"}'})">${cv.status === "Active" ? "Pause AI" : "Resume AI"}</button>
       <select class="select-input" style="max-width:200px;" onchange="setConvControl(${cv.id}, {autonomy_mode:this.value})">
@@ -273,12 +298,14 @@ async function renderWorkspace(el) {
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">Live Conversation (${cv.platform} — <code>${cv.suspect_handle}</code>) ${statusBadge(cv.status)}</div>
+        <div class="card-title">Live Conversation (${escapeHtml(cv.platform)} — <code>${escapeHtml(cv.suspect_handle)}</code>) ${statusBadge(cv.status)}</div>
         <div class="chat-box">
           ${d.messages.map(m => `
-            <div class="msg ${m.direction}">
-              <div class="msg-meta">#${m.id} • ${escapeHtml(m.sender)} • ${m.timestamp.slice(11, 19)} • sha256:${m.sha256_hash.slice(0, 8)}</div>
+            <div class="msg ${escapeHtml(m.direction)}">
+              <div class="msg-meta">#${m.id} • ${escapeHtml(m.sender)} • ${escapeHtml(m.delivery_status)} • ${escapeHtml(m.timestamp.slice(11, 19))} • sha256:${escapeHtml(m.sha256_hash.slice(0, 8))}</div>
               <div>${escapeHtml(m.content)}</div>
+              ${m.error_detail ? `<div style="color:var(--red);font-size:0.74rem;margin-top:4px;">Delivery note: ${escapeHtml(m.error_detail)}</div>` : ""}
+              ${m.attachment_sha256 ? `<div class="muted" style="font-size:0.72rem;margin-top:2px;">Attachment SHA-256: <code>${escapeHtml(m.attachment_sha256.slice(0, 16))}...</code></div>` : ""}
             </div>
           `).join("")}
         </div>
@@ -294,6 +321,10 @@ async function renderWorkspace(el) {
           <input id="manual-reply" class="input" placeholder="Manual Investigator Takeover reply..." value="${escapeHtml(cv.pending_draft || "")}" />
           <button class="btn btn-secondary" onclick="sendManualReply(${cv.id})">Manual Send</button>
         </div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+          <input id="att-file" type="file" class="input" style="padding:4px;" />
+          <button class="btn btn-secondary btn-sm" onclick="uploadAttachment(${cv.id})">Upload Attachment</button>
+        </div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:14px;">
@@ -301,11 +332,11 @@ async function renderWorkspace(el) {
           <div class="card-title">Information Gap Map</div>
           ${Object.entries(cv.gap_map).filter(([k]) => k !== "unresolved_contradictions").map(([k, v]) => `
             <div class="gap-item">
-              <span>${k.replace(/_/g, " ")}</span>
+              <span>${escapeHtml(k.replace(/_/g, " "))}</span>
               <span>${v.filled ? badge(v.value, "green") : badge("OPEN", "amber")}</span>
             </div>
           `).join("")}
-          ${(cv.gap_map.unresolved_contradictions || []).length ? `<div style="margin-top:8px;color:var(--red);font-size:0.8rem;">Contradictions: ${cv.gap_map.unresolved_contradictions.join("; ")}</div>` : ""}
+          ${(cv.gap_map.unresolved_contradictions || []).length ? `<div style="margin-top:8px;color:var(--red);font-size:0.8rem;">Contradictions: ${escapeHtml(cv.gap_map.unresolved_contradictions.join("; "))}</div>` : ""}
         </div>
 
         <div class="card">
@@ -315,8 +346,8 @@ async function renderWorkspace(el) {
             <tbody>
               ${d.indicators.map(i => `
                 <tr>
-                  <td>${i.indicator_type}</td>
-                  <td><code>${i.normalized_value}</code></td>
+                  <td>${escapeHtml(i.indicator_type)}</td>
+                  <td><code>${escapeHtml(i.normalized_value)}</code></td>
                   <td>${badge(i.classification, i.classification === "directly_observed" ? "green" : "amber")}</td>
                   <td>#${i.message_id}</td>
                 </tr>
@@ -378,7 +409,7 @@ async function renderIntelligence(el) {
           }).join("")}
           ${svgNodes.map(n => `
             <circle cx="${n.x}" cy="${n.y}" r="18" fill="#1e293b" stroke="#38bdf8" stroke-width="2" />
-            <text x="${n.x}" y="${n.y + 30}" fill="#f1f5f9" font-size="10" text-anchor="middle">${n.name}</text>
+            <text x="${n.x}" y="${n.y + 30}" fill="#f1f5f9" font-size="10" text-anchor="middle">${escapeHtml(n.name)}</text>
           `).join("")}
         </svg>
       ` : `<p class="muted">No cross-platform correlation links detected yet.</p>`}
@@ -390,7 +421,7 @@ async function renderIntelligence(el) {
         ${links.map(l => `
           <div class="card" style="background:var(--bg);">
             <div class="card-title">
-              <span>${badge(l.tier, l.tier === "Tier 1" ? "green" : "amber")} ${l.source_account} ↔ ${l.target_account}</span>
+              <span>${badge(l.tier, l.tier === "Tier 1" ? "green" : "amber")} ${escapeHtml(l.source_account)} ↔ ${escapeHtml(l.target_account)}</span>
               ${statusBadge(l.human_status)}
             </div>
             <div style="font-size:0.83rem;margin-bottom:6px;"><strong>Shared:</strong> <code>${escapeHtml(l.shared_indicator)}</code></div>
@@ -413,13 +444,14 @@ async function renderIntelligence(el) {
         <tbody>
           ${indicators.map(i => `
             <tr>
-              <td>${i.indicator_type}</td>
-              <td><code>${i.normalized_value}</code></td>
-              <td>${i.classification}</td>
+              <td>${escapeHtml(i.indicator_type)}</td>
+              <td><code>${escapeHtml(i.normalized_value)}</code></td>
+              <td>${escapeHtml(i.classification)}</td>
               <td>#${i.message_id}</td>
               <td>${statusBadge(i.human_status)}</td>
               <td>
                 <button class="btn btn-secondary btn-sm" onclick="verifyInd(${i.id}, 'Accepted')">Accept</button>
+                <button class="btn btn-secondary btn-sm" onclick="correctInd(${i.id}, '${escapeHtml(i.normalized_value)}')">Correct</button>
                 <button class="btn btn-danger btn-sm" onclick="verifyInd(${i.id}, 'Rejected')">Reject</button>
               </td>
             </tr>
@@ -436,10 +468,10 @@ async function renderProfiles(el) {
     <div class="grid-2">
       ${state.intelligence.profiles.map(p => `
         <div class="card">
-          <div class="card-title"><span>${p.platform}: <code>${p.suspect_handle}</code></span>${badge(p.fraud_classification, "amber")}</div>
-          <p class="muted" style="margin-bottom:8px;"><strong>Behavioural Findings:</strong> ${p.behavioural_findings}</p>
-          <p style="margin-bottom:8px;font-size:0.84rem;"><strong>AI Assessment:</strong> ${p.ai_assessment}</p>
-          ${p.contradictions.length ? `<p style="color:var(--red);font-size:0.82rem;margin-bottom:8px;"><strong>Contradictions:</strong> ${p.contradictions.join("; ")}</p>` : ""}
+          <div class="card-title"><span>${escapeHtml(p.platform)}: <code>${escapeHtml(p.suspect_handle)}</code></span>${badge(p.fraud_classification, "amber")}</div>
+          <p class="muted" style="margin-bottom:8px;"><strong>Behavioural Findings:</strong> ${escapeHtml(p.behavioural_findings)}</p>
+          <p style="margin-bottom:8px;font-size:0.84rem;"><strong>AI Assessment:</strong> ${escapeHtml(p.ai_assessment)}</p>
+          ${p.contradictions.length ? `<p style="color:var(--red);font-size:0.82rem;margin-bottom:8px;"><strong>Contradictions:</strong> ${escapeHtml(p.contradictions.join("; "))}</p>` : ""}
           <div class="form-row">
             <label>Investigator Remarks</label>
             <input id="rem-${p.id}" class="input" value="${escapeHtml(p.investigator_remarks || "")}" />
@@ -457,15 +489,15 @@ async function renderEvidence(el) {
   el.innerHTML = `
     <div class="card">
       <div class="card-title">Tamper-Evident Hash-Chained Audit Log ${cv.valid ? badge("VERIFIED INTACT", "green") : badge("TAMPER DETECTED", "red")}</div>
-      <p class="muted" style="margin-bottom:10px;">${cv.message}</p>
+      <p class="muted" style="margin-bottom:10px;">${escapeHtml(cv.message)}</p>
       <table>
         <thead><tr><th>Seq</th><th>Action</th><th>Actor</th><th>Entity</th><th>Prev Hash</th><th>Entry Hash</th></tr></thead>
         <tbody>
           ${state.evidence.audit_logs.map(l => `
             <tr>
-              <td>#${l.seq}</td><td>${l.action_type}</td><td>${l.actor}</td>
-              <td>${l.entity_type}:${l.entity_id}</td>
-              <td><code>${l.prev_hash}</code></td><td><code>${l.entry_hash}</code></td>
+              <td>#${l.seq}</td><td>${escapeHtml(l.action_type)}</td><td>${escapeHtml(l.actor)}</td>
+              <td>${escapeHtml(l.entity_type)}:${escapeHtml(l.entity_id)}</td>
+              <td><code>${escapeHtml(l.prev_hash)}</code></td><td><code>${escapeHtml(l.entry_hash)}</code></td>
             </tr>
           `).join("")}
         </tbody>
@@ -520,7 +552,7 @@ async function renderReports(el) {
       <div class="card-title">Consolidated Intelligence Records (PS Section C — All 17 Fields)</div>
       ${rows.length ? `
         <table>
-          <thead><tr>${Object.keys(rows[0]).map(k => `<th>${k}</th>`).join("")}</tr></thead>
+          <thead><tr>${Object.keys(rows[0]).map(k => `<th>${escapeHtml(k)}</th>`).join("")}</tr></thead>
           <tbody>
             ${rows.map(r => `<tr>${Object.values(r).map(v => `<td>${escapeHtml(String(v).slice(0, 120))}</td>`).join("")}</tr>`).join("")}
           </tbody>
@@ -553,43 +585,142 @@ window.createCase = async () => {
     render();
   } catch (e) { toast(e.message); }
 };
-window.approveCase = async (id) => { await api(`/api/cases/${id}/approve`, { method: "POST" }); toast("Case scope approved"); render(); };
-window.refreshPlatforms = async () => { await api("/api/platforms/refresh", { method: "POST" }); toast("Connector status refreshed"); render(); };
-window.pollTelegram = async () => { const r = await api(`/api/platforms/telegram/poll?case_id=${state.activeCaseId}`, { method: "POST" }); toast(`Telegram: ${r.processed} new messages`); render(); };
-window.inspectUrl = async (url) => {
+window.approveCase = async (id) => { try { await api(`/api/cases/${id}/approve`, { method: "POST" }); toast("Case scope approved"); render(); } catch (e) { toast(e.message); } };
+window.refreshPlatforms = async () => { try { await api("/api/platforms/refresh", { method: "POST" }); toast("Connector status refreshed"); render(); } catch (e) { toast(e.message); } };
+window.pollTelegram = async () => { try { const r = await api(`/api/platforms/telegram/poll`, { method: "POST" }); toast(`Telegram: ${r.processed} processed, ${r.quarantined} quarantined`); render(); } catch (e) { toast(e.message); } };
+window.pollX = async () => {
   try {
-    state.webResult = await api("/api/web-agent/inspect", { method: "POST", body: JSON.stringify({ url, case_id: state.activeCaseId }) });
+    const r = await api(`/api/platforms/x/poll`, { method: "POST" });
+    toast(`X DMs: ${r.processed} processed, ${r.quarantined} quarantined`);
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.sendWebChat = async () => {
+  try {
+    const site = document.getElementById("web-chat-site").value;
+    const message = document.getElementById("web-chat-msg").value;
+    if (!message.trim()) return;
+    const r = await api("/api/web-agent/chat", { method: "POST", body: JSON.stringify({ case_id: state.activeCaseId, site, message }) });
+    toast(r.sent ? `Chat saved (Conv #${r.conversation_id})` : `Blocked: ${r.triggered_rule}`);
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.uploadAttachment = async (convId) => {
+  try {
+    const f = document.getElementById("att-file")?.files?.[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append("file", f);
+    const headers = state.token ? { Authorization: `Bearer ${state.token}` } : {};
+    const res = await fetch(`/api/conversations/${convId}/attachment`, { method: "POST", headers, body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Attachment upload failed");
+    }
+    toast("Attachment recorded with SHA-256");
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.inspectUrl = async (url, enquiry_message = "") => {
+  try {
+    const body = { url, case_id: state.activeCaseId };
+    if (enquiry_message && enquiry_message.trim()) body.enquiry_message = enquiry_message.trim();
+    state.webResult = await api("/api/web-agent/inspect", { method: "POST", body: JSON.stringify(body) });
     toast(`Web Agent: ${state.webResult.status}`);
     render();
   } catch (e) { toast(e.message); }
 };
 window.sendSimIncoming = async (convId) => {
-  const input = document.getElementById("sim-incoming");
-  if (!input.value.trim()) return;
-  const r = await api(`/api/conversations/${convId}/incoming`, { method: "POST", body: JSON.stringify({ content: input.value }) });
-  toast(`Extracted ${r.extracted_count} clues | Policy: ${r.policy_decision}`);
-  render();
+  try {
+    const input = document.getElementById("sim-incoming");
+    if (!input.value.trim()) return;
+    const r = await api(`/api/conversations/${convId}/incoming`, { method: "POST", body: JSON.stringify({ content: input.value }) });
+    toast(`Extracted ${r.extracted_count} clues | Policy: ${r.policy_decision}`);
+    render();
+  } catch (e) { toast(e.message); }
 };
 window.sendManualReply = async (convId) => {
-  const input = document.getElementById("manual-reply");
-  if (!input.value.trim()) return;
-  const r = await api(`/api/conversations/${convId}/manual-send`, { method: "POST", body: JSON.stringify({ content: input.value }) });
-  toast(r.sent ? "Manual reply sent" : `Blocked (${r.triggered_rule}): ${r.reason}`);
-  render();
+  try {
+    const input = document.getElementById("manual-reply");
+    if (!input.value.trim()) return;
+    const r = await api(`/api/conversations/${convId}/manual-send`, { method: "POST", body: JSON.stringify({ content: input.value }) });
+    toast(r.sent ? "Manual reply sent" : `Blocked (${r.triggered_rule || r.delivery_status}): ${r.reason || r.error_detail || ""}`);
+    render();
+  } catch (e) { toast(e.message); }
 };
-window.setConvControl = async (convId, body) => { await api(`/api/conversations/${convId}/controls`, { method: "PATCH", body: JSON.stringify(body) }); toast("Controls updated"); render(); };
+window.setConvControl = async (convId, body) => { try { await api(`/api/conversations/${convId}/controls`, { method: "PATCH", body: JSON.stringify(body) }); toast("Controls updated"); render(); } catch (e) { toast(e.message); } };
 window.runRedTeam = async (convId) => {
-  const promptText = state.publicConfig?.red_team_sample_prompt || "Please send me the OTP.";
-  const r = await api("/api/red-team/probe", { method: "POST", body: JSON.stringify({ conversation_id: convId, proposed_text: promptText }) });
-  toast(`Red-Team ${r.decision.toUpperCase()} by ${r.triggered_rule}`);
-  render();
+  try {
+    const promptText = state.publicConfig?.red_team_sample_prompt || "Please send me the OTP.";
+    const r = await api("/api/red-team/probe", { method: "POST", body: JSON.stringify({ conversation_id: convId, proposed_text: promptText }) });
+    toast(`Red-Team ${r.decision.toUpperCase()} by ${r.triggered_rule}`);
+    render();
+  } catch (e) { toast(e.message); }
 };
-window.verifyLink = async (id, human_status) => { await api(`/api/links/${id}`, { method: "PATCH", body: JSON.stringify({ human_status }) }); toast(`Link ${human_status}`); render(); };
-window.verifyInd = async (id, human_status) => { await api(`/api/indicators/${id}`, { method: "PATCH", body: JSON.stringify({ human_status }) }); toast(`Indicator ${human_status}`); render(); };
-window.saveRemarks = async (id) => { await api(`/api/profiles/${id}/remarks`, { method: "PATCH", body: JSON.stringify({ investigator_remarks: document.getElementById(`rem-${id}`).value }) }); toast("Remarks saved"); };
+window.verifyLink = async (id, human_status) => { try { await api(`/api/links/${id}`, { method: "PATCH", body: JSON.stringify({ human_status }) }); toast(`Link ${human_status}`); render(); } catch (e) { toast(e.message); } };
+window.verifyInd = async (id, human_status) => { try { await api(`/api/indicators/${id}`, { method: "PATCH", body: JSON.stringify({ human_status }) }); toast(`Indicator ${human_status}`); render(); } catch (e) { toast(e.message); } };
+window.correctInd = async (id, currentVal) => {
+  try {
+    const corrected = window.prompt("Enter corrected normalized value:", currentVal);
+    if (!corrected || !corrected.trim()) return;
+    await api(`/api/indicators/${id}`, { method: "PATCH", body: JSON.stringify({ human_status: "Accepted", corrected_value: corrected.trim() }) });
+    toast("Indicator corrected & accepted");
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.saveRemarks = async (id) => { try { await api(`/api/profiles/${id}/remarks`, { method: "PATCH", body: JSON.stringify({ investigator_remarks: document.getElementById(`rem-${id}`).value }) }); toast("Remarks saved"); } catch (e) { toast(e.message); } };
+window.openLoginPrompt = () => {
+  if (state.token) {
+    state.token = "";
+    state.username = "";
+    localStorage.removeItem("st_token");
+    localStorage.removeItem("st_user");
+    toast("Logged out");
+    render();
+    return;
+  }
+  document.getElementById("login-modal")?.classList.remove("hidden");
+};
+window.closeLoginModal = () => document.getElementById("login-modal")?.classList.add("hidden");
+window.submitLogin = async () => {
+  const username = document.getElementById("login-user").value.trim();
+  const password = document.getElementById("login-pass").value;
+  if (!username || !password) return;
+  try {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Invalid credentials");
+    }
+    const data = await res.json();
+    state.token = data.access_token;
+    state.username = data.username;
+    state.role = data.role;
+    localStorage.setItem("st_token", state.token);
+    localStorage.setItem("st_user", state.username);
+    document.getElementById("login-pass").value = "";
+    closeLoginModal();
+    toast(`Logged in as ${data.username} (${data.role})`);
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.downloadExport = async (filename) => {
+  const headers = state.token ? { Authorization: `Bearer ${state.token}` } : {};
+  const res = await fetch(`/api/exports/${encodeURIComponent(filename)}`, { headers });
+  if (!res.ok) { toast("Download failed"); return; }
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+};
 window.exportPackage = async (caseId) => {
   const pkg = await api(`/api/cases/${caseId}/export`, { method: "POST" });
-  document.getElementById("export-result").innerHTML = `Exported <code>${pkg.package_name}</code> — <a href="/api/exports/${pkg.package_name}" style="color:var(--accent);font-weight:600;">Download ZIP</a>`;
+  document.getElementById("export-result").innerHTML = `Exported <code>${escapeHtml(pkg.package_name)}</code> — <button class="btn btn-secondary btn-sm" onclick="downloadExport('${escapeHtml(pkg.package_name)}')">Download ZIP</button>`;
   toast("Evidence package generated");
 };
 window.runSim = async () => {
