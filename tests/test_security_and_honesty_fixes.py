@@ -46,23 +46,29 @@ def test_auth_required_by_default_and_ignores_x_role():
     assert client.post("/api/conversations/1/manual-send", json={"content": "hi"}).status_code == 401
 
 
-def test_whatsapp_webhook_rejects_missing_secret_and_quarantines_unknown(monkeypatch):
+def test_meta_webhook_rejects_missing_secret_and_email_discord_quarantine(monkeypatch):
+    from unittest.mock import patch
     init_db()
-    payload = {
-        "entry": [{"changes": [{"value": {"messages": [{"id": "wamid.forged.999", "from": "910000000000", "text": {"body": "Forged"}}]}}]}]
-    }
+    sup = auth_headers("supervisor")
+    payload = {"object": "instagram", "entry": [{"messaging": [{"sender": {"id": "ig_999"}, "message": {"mid": "m99", "text": "Forged"}}]}]}
     raw = json.dumps(payload).encode("utf-8")
 
-    # Missing secret -> 403
-    monkeypatch.setattr(settings, "whatsapp_app_secret", "")
-    assert client.post("/api/webhooks/whatsapp", content=raw, headers={"Content-Type": "application/json"}).status_code == 403
+    # Missing META_APP_SECRET -> 403
+    monkeypatch.setattr(settings, "meta_app_secret", "")
+    assert client.post("/api/webhooks/meta", content=raw, headers={"Content-Type": "application/json"}).status_code == 403
 
-    # With secret + valid signature, unknown sender is quarantined
-    monkeypatch.setattr(settings, "whatsapp_app_secret", "wa_test_sec")
-    sig = "sha256=" + hmac.new(b"wa_test_sec", raw, hashlib.sha256).hexdigest()
-    res = client.post("/api/webhooks/whatsapp", content=raw, headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"}).json()
-    assert res["processed"] == 0
-    assert res["quarantined"] == 1
+    # Unknown Discord channel and unknown Email sender are quarantined
+    with patch("app.connectors.discord_connector.DiscordConnector.receive_messages", return_value=[
+        {"message_id": "777", "channel_id": "9999999", "sender_handle": "@stranger", "external_msg_id": "dc_777", "text": "Spam"}
+    ]):
+        d_res = client.post("/api/platforms/discord/poll", headers=sup).json()
+        assert d_res["processed"] == 0 and d_res["quarantined"] == 1
+
+    with patch("app.connectors.email_connector.EmailConnector.receive_messages", return_value=[
+        {"sender_email": "stranger@unknown.example.com", "external_msg_id": "<m1@ex>", "subject": "Hi", "text": "Spam"}
+    ]):
+        e_res = client.post("/api/platforms/email/poll", headers=sup).json()
+        assert e_res["processed"] == 0 and e_res["quarantined"] == 1
 
 
 def test_extraction_fixes_and_privacy_redaction():
@@ -159,7 +165,7 @@ def test_web_agent_ssrf_case_ref_validation_and_two_shop_chat():
     assert chat_a["conversation_id"] > 0
 
 
-def test_indicator_correction_attachment_and_unlisted_manifest_rejection(tmp_path):
+def test_indicator_correction_attachment_and_unlisted_manifest_rejection(tmp_path, monkeypatch):
     init_db()
     sup = auth_headers("supervisor")
     dash = client.get("/api/dashboard", headers=sup).json()
@@ -200,7 +206,8 @@ def test_indicator_correction_attachment_and_unlisted_manifest_rejection(tmp_pat
     assert verify_package(no_sig_dir) == 1
 
     # Meta GET webhook verification works
-    meta_ver = client.get(f"/api/webhooks/meta?hub.mode=subscribe&hub.verify_token={settings.whatsapp_verify_token}&hub.challenge=98765")
+    monkeypatch.setattr(settings, "meta_verify_token", "meta_verify_test")
+    meta_ver = client.get("/api/webhooks/meta?hub.mode=subscribe&hub.verify_token=meta_verify_test&hub.challenge=98765")
     assert meta_ver.status_code == 200 and meta_ver.text == "98765"
 
 

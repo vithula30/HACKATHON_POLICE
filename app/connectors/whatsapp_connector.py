@@ -32,7 +32,7 @@ class WhatsAppConnector(PlatformConnector):
                 status="Pending Approval",
                 is_live=False,
                 permissions_summary="WhatsApp Business Cloud API (Meta Graph v19.0) — session replies & webhooks.",
-                outstanding_requirements="Provide WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID from Meta Developer Console.",
+                outstanding_requirements="Provide WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, and WHATSAPP_APP_SECRET from Meta Developer Console.",
                 last_error="Missing WhatsApp Cloud API credentials",
             )
         try:
@@ -73,8 +73,7 @@ class WhatsAppConnector(PlatformConnector):
             )
 
     def receive_messages(self, offset: Optional[int] = None) -> List[Dict[str, Any]]:
-        # WhatsApp Cloud API delivers inbound messages via webhook (/api/webhooks/whatsapp)
-        return []
+        return []  # Delivered via webhook (/api/webhooks/whatsapp)
 
     def send_message(self, recipient_id: str, text: str) -> Dict[str, Any]:
         if not self.access_token or not self.phone_number_id:

@@ -218,9 +218,11 @@ function renderPlatforms(el) {
     <div class="card">
       <div class="card-title">
         <span>Connector Matrix (Official APIs & Honest Access Requirements)</span>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-secondary btn-sm" onclick="refreshPlatforms()">Refresh Status</button>
-          <button class="btn btn-primary btn-sm" onclick="pollTelegram()">Poll Live Telegram Updates</button>
+          <button class="btn btn-primary btn-sm" onclick="pollTelegram()">Poll Telegram</button>
+          <button class="btn btn-primary btn-sm" onclick="pollDiscord()">Poll Discord</button>
+          <button class="btn btn-primary btn-sm" onclick="pollEmail()">Poll Email</button>
           <button class="btn btn-secondary btn-sm" onclick="pollX()">Poll X DMs</button>
         </div>
       </div>
@@ -588,6 +590,8 @@ window.createCase = async () => {
 window.approveCase = async (id) => { try { await api(`/api/cases/${id}/approve`, { method: "POST" }); toast("Case scope approved"); render(); } catch (e) { toast(e.message); } };
 window.refreshPlatforms = async () => { try { await api("/api/platforms/refresh", { method: "POST" }); toast("Connector status refreshed"); render(); } catch (e) { toast(e.message); } };
 window.pollTelegram = async () => { try { const r = await api(`/api/platforms/telegram/poll`, { method: "POST" }); toast(`Telegram: ${r.processed} processed, ${r.quarantined} quarantined`); render(); } catch (e) { toast(e.message); } };
+window.pollDiscord = async () => { try { const r = await api(`/api/platforms/discord/poll`, { method: "POST" }); toast(`Discord: ${r.processed} processed, ${r.quarantined} quarantined`); render(); } catch (e) { toast(e.message); } };
+window.pollEmail = async () => { try { const r = await api(`/api/platforms/email/poll`, { method: "POST" }); toast(`Email: ${r.processed} processed, ${r.quarantined} quarantined`); render(); } catch (e) { toast(e.message); } };
 window.pollX = async () => {
   try {
     const r = await api(`/api/platforms/x/poll`, { method: "POST" });

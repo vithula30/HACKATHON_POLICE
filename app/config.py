@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     # Live platform credentials & endpoints
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_api_base_url: str = os.getenv("TELEGRAM_API_BASE_URL", "")
+    discord_bot_token: str = os.getenv("DISCORD_BOT_TOKEN", "")
+    discord_channel_id: str = os.getenv("DISCORD_CHANNEL_ID", "")
+    discord_api_base_url: str = os.getenv("DISCORD_API_BASE_URL", "")
+    email_address: str = os.getenv("EMAIL_ADDRESS", "")
+    email_app_password: str = os.getenv("EMAIL_APP_PASSWORD", "")
+    email_imap_host: str = os.getenv("EMAIL_IMAP_HOST", "imap.gmail.com")
+    email_smtp_host: str = os.getenv("EMAIL_SMTP_HOST", "smtp.gmail.com")
+    email_smtp_port: int = int(os.getenv("EMAIL_SMTP_PORT", "587"))
     whatsapp_access_token: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
     whatsapp_phone_number_id: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
     whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
@@ -73,6 +81,7 @@ class Settings(BaseSettings):
 
     # Optional Messenger / Instagram / X credentials
     meta_verify_token: str = os.getenv("META_VERIFY_TOKEN", "")
+    meta_app_secret: str = os.getenv("META_APP_SECRET", "")
     messenger_page_token: str = os.getenv("MESSENGER_PAGE_TOKEN", "")
     instagram_access_token: str = os.getenv("INSTAGRAM_ACCESS_TOKEN", "")
     x_user_access_token: str = os.getenv("X_USER_ACCESS_TOKEN", "") or os.getenv("X_BEARER_TOKEN", "")

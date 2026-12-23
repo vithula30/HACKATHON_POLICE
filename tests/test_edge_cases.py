@@ -115,46 +115,24 @@ def test_cross_case_correlation_newer_to_older_and_associated_accounts():
         assert "@ring_alpha" in rec_b["Associated Accounts"]
 
 
-def test_whatsapp_webhook_dedup_suggest_only_and_kill_switch(monkeypatch):
-    import hashlib
-    import hmac
-    import json as _json
-    monkeypatch.setattr(settings, "whatsapp_verify_token", "sentinel_verify_token")
-    monkeypatch.setattr(settings, "whatsapp_app_secret", "test_wa_secret")
+def test_discord_poll_dedup_suggest_only_and_kill_switch():
+    from unittest.mock import patch
     init_db()
     with TestClient(app) as client:
         client.headers.update(auth_headers("supervisor"))
-        # Verify WhatsApp webhook challenge
-        ver = client.get("/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=sentinel_verify_token&hub.challenge=12345")
-        assert ver.status_code == 200 and ver.text == "12345"
 
-        # Register authorized WhatsApp conversation for 919999988888
+        # Register authorized Discord channel conversation
         dash = client.get("/api/dashboard").json()
         cid = dash["cases"][0]["id"]
-        client.post("/api/conversations", json={"case_id": cid, "platform": "WhatsApp", "suspect_handle": "919999988888"})
+        client.post("/api/conversations", json={"case_id": cid, "platform": "Discord", "suspect_handle": "1234567890123"})
 
-        # Send signed duplicate WhatsApp webhook twice -> second must process 0
-        import uuid
-        unique_wamid = f"wamid.test_{uuid.uuid4().hex[:10]}"
-        payload = {
-            "entry": [{
-                "changes": [{
-                    "value": {
-                        "messages": [{
-                            "id": unique_wamid,
-                            "from": "919999988888",
-                            "text": {"body": "Pay Rs 999 to webhooktest@ybl"},
-                        }]
-                    }
-                }]
-            }]
-        }
-        raw = _json.dumps(payload).encode("utf-8")
-        sig = "sha256=" + hmac.new(b"test_wa_secret", raw, hashlib.sha256).hexdigest()
-        w1 = client.post("/api/webhooks/whatsapp", content=raw, headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"}).json()
-        w2 = client.post("/api/webhooks/whatsapp", content=raw, headers={"X-Hub-Signature-256": sig, "Content-Type": "application/json"}).json()
-        assert w1["processed"] == 1
-        assert w2["processed"] == 0
+        # Poll same Discord message ID twice -> second must process 0 (dedup)
+        fake_msgs = [{"message_id": "9001", "channel_id": "1234567890123", "sender_handle": "@scam_dc", "external_msg_id": "dc_9001", "text": "Pay Rs 999 to discordtest@ybl"}]
+        with patch("app.connectors.discord_connector.DiscordConnector.receive_messages", return_value=fake_msgs):
+            d1 = client.post("/api/platforms/discord/poll").json()
+            d2 = client.post("/api/platforms/discord/poll").json()
+        assert d1["processed"] == 1
+        assert d2["processed"] == 0
 
         # Test suggest-only mode + manual send policy gate + kill switch
         dash = client.get("/api/dashboard").json()

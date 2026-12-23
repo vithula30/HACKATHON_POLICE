@@ -84,7 +84,7 @@ def test_sec_9_full_10_step_demonstration_plan(tmp_path):
         # Step 2: Honest platform connectivity matrix
         dash = client.get("/api/dashboard").json()
         platforms = {p["platform"]: p for p in dash["connections"]}
-        for required_p in ["Telegram", "WhatsApp", "Facebook Messenger", "Instagram DMs", "X (Twitter)", "E-commerce"]:
+        for required_p in ["Telegram", "WhatsApp", "Discord", "Email", "Facebook Messenger", "Instagram DMs", "X (Twitter)", "E-commerce"]:
             assert required_p in platforms
         assert platforms["Facebook Messenger"]["status"] == "Restricted"
         assert platforms["E-commerce"]["is_live"] is True

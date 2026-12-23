@@ -27,6 +27,8 @@ from app.agents.extraction_agent import extract_indicators
 from app.agents.policy_gate import evaluate_outgoing_message
 from app.agents.profiling_agent import update_suspect_profile
 from app.config import ATTACHMENT_DIR, BASE_DIR, load_yaml_config, settings
+from app.connectors.discord_connector import DiscordConnector
+from app.connectors.email_connector import EmailConnector
 from app.connectors.restricted_connectors import MetaGraphDMConnector, XDirectMessageConnector, get_restricted_connectors
 from app.connectors.telegram_connector import TelegramConnector
 from app.connectors.web_agent import analyze_ecommerce_page, try_playwright_chat
@@ -203,15 +205,27 @@ def _deliver_outgoing_via_connector(conv: Conversation, text: str) -> Tuple[str,
             return "delivered", res.get("external_msg_id", ""), ""
         return "failed", "", res.get("error", "Telegram API send failed")
 
+    if conv.platform == "Discord":
+        if not settings.discord_bot_token:
+            return "sandbox", "", "Discord credentials not configured; recorded in sandbox mode."
+        res = DiscordConnector().send_message(conv.suspect_handle, text)
+        return ("delivered", res.get("external_msg_id", ""), "") if res.get("ok") else ("failed", "", res.get("error", "Discord API send failed"))
+
+    if conv.platform == "Email":
+        if not (settings.email_address and settings.email_app_password):
+            return "sandbox", "", "Email credentials not configured; recorded in sandbox mode."
+        if "@" not in conv.suspect_handle:
+            return "failed", "", "Email target is not a valid email address."
+        res = EmailConnector().send_message(conv.suspect_handle, text)
+        return ("delivered", res.get("external_msg_id", ""), "") if res.get("ok") else ("failed", "", res.get("error", "Email SMTP send failed"))
+
     if conv.platform == "WhatsApp":
         if not (settings.whatsapp_access_token and settings.whatsapp_phone_number_id):
             return "sandbox", "", "WhatsApp credentials not configured; recorded in sandbox mode."
         if not conv.suspect_handle.lstrip("+").isdigit():
             return "failed", "", "WhatsApp target is not a valid phone number."
         res = WhatsAppConnector().send_message(conv.suspect_handle, text)
-        if res.get("ok"):
-            return "delivered", res.get("external_msg_id", ""), ""
-        return "failed", "", res.get("error", "WhatsApp API send failed")
+        return ("delivered", res.get("external_msg_id", ""), "") if res.get("ok") else ("failed", "", res.get("error", "WhatsApp API send failed"))
 
     if conv.platform == "Facebook Messenger":
         if not settings.messenger_page_token:
@@ -238,6 +252,8 @@ def sync_platform_connections(db: Session):
     connectors = [
         TelegramConnector(),
         WhatsAppConnector(),
+        DiscordConnector(),
+        EmailConnector(),
         *get_restricted_connectors(),
     ]
     for conn in connectors:
@@ -1356,13 +1372,66 @@ def poll_x_dms(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get
     return {"events_received": len(events), "processed": processed, "quarantined": quarantined}
 
 
+@app.post("/api/platforms/discord/poll")
+def poll_discord(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
+    row = db.query(SystemState).filter(SystemState.key == "discord_offset").first()
+    offset = int(row.value) if (row and row.value.isdigit()) else None
+    msgs = DiscordConnector().receive_messages(offset=offset)
+    processed = 0
+    quarantined = 0
+    max_id = None
+    for m in msgs:
+        mid = int(m["message_id"]) if m["message_id"].isdigit() else None
+        if mid is not None:
+            max_id = mid if max_id is None else max(max_id, mid)
+        cv = (
+            db.query(Conversation)
+            .filter(Conversation.platform == "Discord", Conversation.suspect_handle.in_([m["channel_id"], m["sender_handle"]]))
+            .first()
+        )
+        if not cv:
+            quarantined += 1
+            append_audit_log(db, "UNSOLICITED_DISCORD_QUARANTINED", "discord_poller", "unassigned_channel", m["channel_id"], {"sender": m["sender_handle"], "text_preview": m["text"][:120]})
+            continue
+        if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == m["external_msg_id"]).first():
+            process_incoming_pipeline(db, cv, m["text"], m["sender_handle"], m["external_msg_id"])
+            processed += 1
+    if max_id is not None:
+        if not row:
+            db.add(SystemState(key="discord_offset", value=str(max_id)))
+        else:
+            row.value = str(max_id)
+        db.commit()
+    return {"updates_received": len(msgs), "processed": processed, "quarantined": quarantined}
+
+
+@app.post("/api/platforms/email/poll")
+def poll_email(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    require_write_role(user)
+    msgs = EmailConnector().receive_messages()
+    processed = 0
+    quarantined = 0
+    for m in msgs:
+        sender = m["sender_email"]
+        cv = db.query(Conversation).filter(Conversation.platform == "Email", Conversation.suspect_handle == sender).first()
+        if not cv:
+            quarantined += 1
+            append_audit_log(db, "UNSOLICITED_EMAIL_QUARANTINED", "email_poller", "unassigned_sender", sender, {"subject": m.get("subject", ""), "text_preview": m["text"][:120]})
+            continue
+        if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == m["external_msg_id"]).first():
+            process_incoming_pipeline(db, cv, m["text"], sender, m["external_msg_id"])
+            processed += 1
+    return {"updates_received": len(msgs), "processed": processed, "quarantined": quarantined}
+
+
 @app.get("/api/webhooks/meta")
 def verify_meta_webhook(
     hub_mode: str = Query("", alias="hub.mode"),
     hub_verify_token: str = Query("", alias="hub.verify_token"),
     hub_challenge: str = Query("", alias="hub.challenge"),
 ):
-    expected_token = settings.meta_verify_token or settings.whatsapp_verify_token
+    expected_token = settings.meta_verify_token
     if expected_token and hub_mode == "subscribe" and hub_verify_token == expected_token:
         return HTMLResponse(content=hub_challenge, status_code=200)
     raise HTTPException(status_code=403, detail="Meta webhook verification failed")
@@ -1374,10 +1443,10 @@ async def receive_meta_webhook(
     db: Session = Depends(get_db),
     x_hub_signature_256: Optional[str] = Header(default=None),
 ):
-    if not settings.whatsapp_app_secret:
-        raise HTTPException(status_code=403, detail="Meta webhook rejected: WHATSAPP_APP_SECRET is not configured.")
+    if not settings.meta_app_secret:
+        raise HTTPException(status_code=403, detail="Meta webhook rejected: META_APP_SECRET is not configured.")
     raw_body = await request.body()
-    expected_sig = "sha256=" + hmac.new(settings.whatsapp_app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    expected_sig = "sha256=" + hmac.new(settings.meta_app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
     if not x_hub_signature_256 or not hmac.compare_digest(x_hub_signature_256, expected_sig):
         raise HTTPException(status_code=403, detail="Invalid Meta webhook signature")
 
@@ -1425,11 +1494,7 @@ async def receive_whatsapp_webhook(
     if not settings.whatsapp_app_secret:
         raise HTTPException(status_code=403, detail="WhatsApp webhook rejected: WHATSAPP_APP_SECRET is not configured.")
     raw_body = await request.body()
-    expected_sig = "sha256=" + hmac.new(
-        settings.whatsapp_app_secret.encode("utf-8"),
-        raw_body,
-        hashlib.sha256,
-    ).hexdigest()
+    expected_sig = "sha256=" + hmac.new(settings.whatsapp_app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
     if not x_hub_signature_256 or not hmac.compare_digest(x_hub_signature_256, expected_sig):
         raise HTTPException(status_code=403, detail="Invalid WhatsApp webhook signature")
 
@@ -1444,22 +1509,10 @@ async def receive_whatsapp_webhook(
                 text = msg.get("text", {}).get("body", "")
                 if not sender or not text:
                     continue
-                cv = (
-                    db.query(Conversation)
-                    .filter(Conversation.platform == "WhatsApp", Conversation.suspect_handle == sender)
-                    .first()
-                )
+                cv = db.query(Conversation).filter(Conversation.platform == "WhatsApp", Conversation.suspect_handle == sender).first()
                 if not cv:
-                    # Never attach unknown numbers to an arbitrary case or auto-reply outside approved scope
                     quarantined += 1
-                    append_audit_log(
-                        db,
-                        "UNSOLICITED_WEBHOOK_QUARANTINED",
-                        "whatsapp_webhook",
-                        "unassigned_sender",
-                        sender,
-                        {"text_preview": text[:120]},
-                    )
+                    append_audit_log(db, "UNSOLICITED_WEBHOOK_QUARANTINED", "whatsapp_webhook", "unassigned_sender", sender, {"text_preview": text[:120]})
                     continue
                 ext_id = msg.get("id", "")
                 if ext_id and db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == ext_id).first():

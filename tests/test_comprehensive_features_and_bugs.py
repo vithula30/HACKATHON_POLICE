@@ -141,7 +141,7 @@ def test_x_poll_meta_webhook_and_telegram_offset_persistence(monkeypatch):
         assert x_res["quarantined"] == 1
 
     # Meta webhook: 1 authorized + 1 unknown quarantined
-    monkeypatch.setattr(settings, "whatsapp_app_secret", "meta_sec_test")
+    monkeypatch.setattr(settings, "meta_app_secret", "meta_sec_test")
     meta_payload = {
         "object": "instagram",
         "entry": [{"messaging": [

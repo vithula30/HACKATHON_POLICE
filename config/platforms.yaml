@@ -2,6 +2,16 @@ telegram:
   api_base_url: "https://api.telegram.org"
   timeout_seconds: 8.0
 
+discord:
+  api_base_url: "https://discord.com/api/v10"
+  timeout_seconds: 8.0
+
+email:
+  imap_host: "imap.gmail.com"
+  smtp_host: "smtp.gmail.com"
+  smtp_port: 587
+  timeout_seconds: 10.0
+
 whatsapp:
   graph_api_base_url: "https://graph.facebook.com/v19.0"
   timeout_seconds: 8.0

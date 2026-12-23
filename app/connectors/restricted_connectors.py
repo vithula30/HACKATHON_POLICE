@@ -12,7 +12,7 @@ class MetaGraphDMConnector(PlatformConnector):
         self.token = token.strip()
         self._permissions = permissions_summary
         self._requirements = outstanding_requirements
-        self.graph_base = (settings.whatsapp_graph_api_base_url or "https://graph.facebook.com/v19.0").rstrip("/")
+        self.graph_base = "https://graph.facebook.com/v19.0"
 
     def authenticate(self) -> ConnectorStatus:
         return self.get_status()

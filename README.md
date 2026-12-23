@@ -10,7 +10,7 @@ Built for the **Agentic AI-Powered Interactive Honeypots for Cybercrime Suspect 
 - **Explainable Correlation (Tier 1–3):** Generates link cards with source quotes and **plausible innocent explanations**; never auto-merges identities.
 - **Tamper-Evident Evidence Chain & Exports:** Immutable original messages (timestamped SHA-256) separated from AI annotations, mandatory HMAC-sealed hash-chained `AuditLog` with external signed anchor (`data/audit_anchor.json`) to catch row deletions, case-scoped audit/web-capture/PDF/CSV/XLSX/BSA-Section-63 ZIP exports with signed `manifest.json`, and `scripts/verify_package.py` (which rejects unlisted or modified files).
 - **Web Agent & Platform Connectors:**
-  - **Telegram & WhatsApp:** Official Bot API (with persisted `SystemState` offset and background polling) and Meta Cloud API (with mandatory `WHATSAPP_APP_SECRET` HMAC signature check and quarantine of unknown senders).
+  - **Telegram, Discord & Email:** Official Telegram Bot API (with persisted `SystemState` offset and background polling), Discord Bot REST API v10 (with persisted `discord_offset`), and IMAP/SMTP Email connector (with quarantine of unknown senders).
   - **Messenger, Instagram DMs & X:** Official Graph/X API connector implementations (**untested** without live App Review / OAuth 2.0 user tokens; honestly marked `Restricted` until tokens are configured in `.env`).
   - **E-Commerce Web Agent:** Requires an approved case, `allowed_domains` allowlist, and blocks internal/private IPs (SSRF protection). Uses Playwright when installed (with `httpx`+DOM fallback—screenshots and form submission require `playwright install chromium`), hard-stops on CAPTCHA/login walls, and supports interactive chat on `/test-sites/shop-alpha` and `/test-sites/shop-beta`.
 
@@ -28,8 +28,10 @@ Open `http://127.0.0.1:8000` and click **Login** to sign in.
 | Platform | Required `.env` Variables | Permissions / Notes |
 | :--- | :--- | :--- |
 | **Telegram** | `TELEGRAM_BOT_TOKEN` | BotFather token (`getMe`, `getUpdates`, `sendMessage`). Cannot DM arbitrary users first. |
-| **WhatsApp** | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` | Meta Cloud API + webhook signature verification; 24h customer-service window applies. |
-| **Messenger / Instagram** | `META_VERIFY_TOKEN`, `MESSENGER_PAGE_TOKEN` / `INSTAGRAM_ACCESS_TOKEN` | Requires Meta Business Verification & App Review (`pages_messaging`, `instagram_manage_messages`). **Untested** live. |
+| **Discord** | `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID` | Discord Bot API v10 (`@me`, channel messages). Enable **Message Content Intent** in Developer Portal. |
+| **Email** | `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD`, `EMAIL_IMAP_HOST`, `EMAIL_SMTP_HOST` | Standard IMAP + SMTP STARTTLS (e.g., Gmail/Outlook App Password). |
+| **WhatsApp** | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` | Meta Cloud API + HMAC webhook verification; 24h customer-service window applies (`Pending Approval` until configured). |
+| **Messenger / Instagram** | `META_VERIFY_TOKEN`, `META_APP_SECRET`, `MESSENGER_PAGE_TOKEN` / `INSTAGRAM_ACCESS_TOKEN` | Requires Meta Business Verification & App Review (`pages_messaging`, `instagram_manage_messages`). **Untested** live. |
 | **X (Twitter)** | `X_USER_ACCESS_TOKEN` | Requires OAuth 2.0 User Access Token (`dm.read`, `dm.write`; app-only Bearer auth is not supported for DMs). **Untested** live. |
 | **LLM (Optional)** | `LLM_API_KEY` or `LOCAL_LLM_BASE_URL` | External calls pass through `privacy_firewall.py`; `sensitive` cases route only to `LOCAL_LLM_BASE_URL`. |
 
