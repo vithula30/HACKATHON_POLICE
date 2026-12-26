@@ -6,7 +6,7 @@
 | 2. Installation and deployment | [README](../README.md#setup--installation) | Done |
 | 3. Connectors and integration documentation | [README](../README.md#api--permission-requirements), `app/connectors/` | Done |
 | 4. APIs, permissions and external services | [README](../README.md#api--permission-requirements) | Done |
-| 5. Evidence of live integrations | `docs/live-evidence/` | **To be captured** once test accounts are connected |
+| 5. Evidence of live integrations | [discord-2026-12-26.md](live-evidence/discord-2026-12-26.md) | Discord done; **second platform and screenshots still to be captured** |
 | 6. Demonstration accounts and test environment | Telegram bot, Discord test server, three built-in test shops | **Accounts to be created** |
 | 7. Sample conversation records and intelligence | [docs/sample](sample/) | Done with the AI model on simulated messages |
 | 8. Example investigation report | [investigation_report.pdf](sample/investigation_report.pdf) | Done with the AI model on simulated messages |

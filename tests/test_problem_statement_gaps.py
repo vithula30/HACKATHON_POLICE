@@ -409,3 +409,13 @@ def test_next_question_follows_open_gaps_and_contradictions():
     assert "website" in conversation_agent._next_question(gap, asked)
     gap["unresolved_contradictions"] = ["Location shifted from 'Pune' to 'Surat'"]
     assert "Pune" in conversation_agent._next_question(gap, asked)
+
+
+@pytest.mark.parametrize("text", ["Send me the OTPs", "share your OTP's", "tell me your passwords"])
+def test_plural_secrets_are_blocked(text):
+    assert policy_gate.evaluate_outgoing_message(text, True, False).triggered_rule == "RULE_NO_OTP_OR_PASSWORD"
+
+
+def test_tamil_english_message_gets_a_gloss():
+    assert "Phone no, now laptop" in conversation_agent._tamil_gloss("Phone illa, ippo laptop mattum dhaan irukku")
+    assert conversation_agent._tamil_gloss("Pay 2000 booking first") == ""

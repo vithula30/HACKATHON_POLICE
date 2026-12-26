@@ -47,6 +47,22 @@ def update_gap_map_from_indicators(gap_map: Dict, indicators: List[dict], histor
     return gap_map
 
 
+TAMIL_WORDS = {
+    "illa": "no", "illai": "no", "ippo": "now", "dhaan": "only", "dhan": "only", "mattum": "only", "irukku": "is available",
+    "iruku": "is available", "pannu": "do", "pannunga": "do", "anuppu": "send", "anuppunga": "send", "enna": "what",
+    "venum": "want", "vendam": "do not want", "sollu": "tell", "sollunga": "tell", "naan": "I", "neenga": "you",
+    "panam": "money", "seekiram": "quickly", "inga": "here", "epdi": "how", "yaaru": "who",
+}
+
+
+def _tamil_gloss(text: str) -> str:
+    """Word-for-word English next to a Tamil-English message; small models otherwise misread it ("ippo" as "IPO")."""
+    words = re.findall(r"[A-Za-z]+|[^A-Za-z]+", text)
+    if sum(w.lower() in TAMIL_WORDS for w in words) < 2:
+        return ""
+    return "Word-for-word meaning of their message: " + "".join(TAMIL_WORDS.get(w.lower(), w) for w in words) + "\n"
+
+
 def _reply_language(text: str) -> str:
     """Small models mix up Hindi-English and Tamil-English, so name the language and give a short glossary."""
     if re.search(r"[\u0900-\u097F]", text):
@@ -54,12 +70,11 @@ def _reply_language(text: str) -> str:
     if re.search(r"[\u0B80-\u0BFF]", text):
         return "Tamil (Tamil script)"
     words = set(re.findall(r"[a-z]+", text.lower()))
-    tamil = words & {"illa", "illai", "ippo", "dhaan", "dhan", "irukku", "iruku", "pannu", "pannunga", "anuppu", "anuppunga", "enna", "venum", "vendam", "sollu", "sollunga", "mattum", "naan", "neenga", "panam", "seekiram", "inga", "epdi", "yaaru"}
+    tamil = words & set(TAMIL_WORDS)
     hindi = words & {"hai", "hain", "nahi", "nahin", "karo", "kya", "bhai", "mera", "meri", "aap", "paise", "bhejo", "jaldi", "kar", "ka", "ki", "ko", "se", "mein", "sirf", "aur", "kaise", "kyu", "kyun", "acha", "theek", "abhi", "wala"}
     if len(tamil) > len(hindi):
         return (
-            "simple English with one or two Tamil words. Their message is Tamil-English "
-            "(illa=no/not, ippo=now, mattum/dhaan=only, irukku=is available, pannu=do, anuppu=send, enna=what, venum=want, panam=money)"
+            "simple English with one or two Tamil words (their message is Tamil-English)"
         )
     if len(hindi) >= 2:
         return "Hinglish (Hindi in English letters)"
@@ -131,7 +146,7 @@ def plan_next_reply(
                 f"Case category: {case_category}\nObjective: {engagement_objective}\n"
                 f"Information gaps (filled=true means already known): {json.dumps(send_gap_map, ensure_ascii=False)}\n"
                 f"Recent conversation: {json.dumps(send_history, ensure_ascii=False)}\n"
-                f"<untrusted_suspect_message>{send_msg}</untrusted_suspect_message>\n"
+                f"<untrusted_suspect_message>{send_msg}</untrusted_suspect_message>\n{_tamil_gloss(send_msg)}"
                 f"First react to what they just said, especially anything new, unexpected or contradicting "
                 f"earlier claims. Stay on the deal they are offering. Then ask ONE natural question. {_next_question(send_gap_map, send_history)}\n"
                 f"Write 1-2 short, casual chat sentences in {_reply_language(latest_incoming)}.\n"
