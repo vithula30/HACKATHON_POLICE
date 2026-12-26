@@ -17,15 +17,22 @@ Built for the **Agentic AI-Powered Interactive Honeypots for Cybercrime Suspect 
   - **E-Commerce Web Agent:** Requires an approved case, `allowed_domains` allowlist, and blocks internal/private IPs (SSRF protection). Drives a headless browser (Edge, Chrome or Playwright's Chromium). It finds the chat box or enquiry form from the page itself, follows contact links when the landing page has none, reads the reply, and saves a hashed DOM snapshot and screenshot at each step. It hard-stops on CAPTCHA/login walls. Three test shops with different layouts are built in (`/test-sites/shop-alpha`, `shop-beta`, `shop-gamma`).
 
 ## Setup & Installation
+Needs Python 3.10 or newer, and Microsoft Edge or Google Chrome for the website agent (otherwise run `playwright install chromium`).
+
 ```powershell
+python -m venv .venv
+.venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
 python -m pip install -r requirements.txt
-playwright install chromium   # skip if Edge or Chrome is installed
-ollama pull qwen3.5:4b
-copy .env.example .env
-# Edit .env to set AUTH_SECRET and passwords for investigator / supervisor / viewer
-uvicorn app.main:app --reload --port 8000
+copy .env.example .env          # Linux/macOS: cp .env.example .env
 ```
-Open `http://127.0.0.1:8000` and click **Login** to sign in.
+
+1. In `.env`, choose values for `AUTH_INVESTIGATOR_PASSWORD` and `AUTH_SUPERVISOR_PASSWORD`.
+2. Choose how replies are written:
+   - **AI model:** install [Ollama](https://ollama.com) and run `ollama pull qwen3.5:4b` (3.5 GB of GPU memory in our tests).
+   - **No model:** set `LOCAL_LLM_BASE_URL=` (empty). Rule-based replies are used.
+3. Start the app with `python run.py`, open `http://127.0.0.1:8000` and click **Login**. Usernames: `investigator`, `supervisor`.
+
+No platform tokens are needed to try it. **[Reviewer guide](docs/REVIEWER_GUIDE.md)** walks through every required demonstration step.
 
 ## API & Permission Requirements
 | Platform | Required `.env` Variables | Permissions / Notes |

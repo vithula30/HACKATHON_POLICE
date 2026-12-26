@@ -709,7 +709,9 @@ def login(payload: LoginIn, request: Request):
     check_login_lockout(payload.username, client_ip)
     user = USERS.get(payload.username)
     expected_pw = get_user_password(payload.username)
-    if not user or not expected_pw or expected_pw != payload.password:
+    if user and not expected_pw:
+        raise HTTPException(status_code=401, detail=f"No password is set for '{payload.username}'. Set AUTH_{payload.username.upper()}_PASSWORD in .env and restart the app.")
+    if not user or expected_pw != payload.password:
         record_failed_login(payload.username, client_ip)
         raise HTTPException(status_code=401, detail="Invalid credentials")
     clear_login_failures(payload.username, client_ip)

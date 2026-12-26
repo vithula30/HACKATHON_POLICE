@@ -139,7 +139,7 @@ def evaluate_outgoing_message(
                     decision="escalated",
                     triggered_rule="RULE_LLM_CLASSIFIER_UNAVAILABLE",
                     classifier_flag="classifier_error",
-                    reason="Secondary safety classifier did not answer; held for investigator review.",
+                    reason="The AI model did not answer the safety check, so this is held for investigator review. Start Ollama, or leave LOCAL_LLM_BASE_URL empty to use the rule-based replies.",
                 )
 
     return PolicyEvaluation(
