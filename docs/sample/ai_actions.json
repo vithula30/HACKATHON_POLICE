@@ -2,65 +2,65 @@
   {
     "receipt_id": 3,
     "conversation_id": 3,
-    "proposed_text": "Before I confirm, which UPI ID or payment account do you use for receiving the booking or processing amount?",
+    "proposed_text": "That sounds good, but I need to know which UPI ID or bank account the Rs 18,000 should go to before I proceed.",
     "decision": "escalated",
     "triggered_rule": "RULE_INVESTIGATOR_APPROVAL_REQUIRED",
     "reason": "Initial engagement requires investigator approval before sending messages.",
-    "timestamp": "2026-12-26T10:48:41.980271"
+    "timestamp": "2026-12-26T11:11:01.588136"
   },
   {
     "receipt_id": 4,
     "conversation_id": 3,
-    "proposed_text": "I can proceed once I verify the payment details\u2014could you share the exact UPI ID or bank account and IFSC where the amount should go?",
+    "proposed_text": "That's urgent, but I need to know which UPI ID or bank account to send the Rs 2000 booking fee to.",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:42.074271"
+    "timestamp": "2026-12-26T11:11:05.315422"
   },
   {
     "receipt_id": 5,
     "conversation_id": 3,
-    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "proposed_text": "Oh, okay, thanks for clarifying that. Can I get Vikram's direct phone number so we can confirm the booking details over a call?",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:42.157258"
+    "timestamp": "2026-12-26T11:11:09.340705"
   },
   {
     "receipt_id": 6,
     "conversation_id": 3,
-    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "proposed_text": "Thanks for confirming the UPI details, but I'd like to see the actual product page first to make sure everything matches before sending anything.",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:42.234299"
+    "timestamp": "2026-12-26T11:11:12.819151"
   },
   {
     "receipt_id": 7,
     "conversation_id": 3,
-    "proposed_text": "Could you also share your official email ID so I can request an invoice or confirmation receipt?",
+    "proposed_text": "That's good to know about the Pune office, but I'd like to get an email address for a proper bill so I can verify everything before proceeding.",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:42.313013"
+    "timestamp": "2026-12-26T11:11:16.929483"
   },
   {
     "receipt_id": 8,
     "conversation_id": 3,
-    "proposed_text": "Thanks for the update\u2014just to be sure I have the right details, earlier you mentioned a different location. Which branch or office is actually handling this?",
+    "proposed_text": "Wait, you mentioned Pune earlier but now say Surat? Which location is correct?",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:42.395098"
+    "timestamp": "2026-12-26T11:11:20.222993"
   },
   {
     "receipt_id": 9,
     "conversation_id": 4,
-    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "proposed_text": "That sounds great, but I'd like to call or WhatsApp you directly to confirm the details before sending anything.",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:42.506274"
+    "timestamp": "2026-12-26T11:11:23.600106"
   },
   {
     "receipt_id": 10,
@@ -69,34 +69,34 @@
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:42.569714"
+    "timestamp": "2026-12-26T11:11:24.424431"
   },
   {
     "receipt_id": 11,
     "conversation_id": 5,
-    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "proposed_text": "That sounds good, but I'd like to see the official product page or website link first so I can check the details carefully before proceeding.",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:45.488223"
+    "timestamp": "2026-12-26T11:11:30.989672"
   },
   {
     "receipt_id": 12,
     "conversation_id": 5,
-    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "proposed_text": "That sounds good, but I'd like to see the official product page or website link first so I can check the details carefully before proceeding.",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:45.509433"
+    "timestamp": "2026-12-26T11:11:32.162088"
   },
   {
     "receipt_id": 13,
     "conversation_id": 5,
-    "proposed_text": "Could you also share your official email ID so I can request an invoice or confirmation receipt?",
+    "proposed_text": "Thanks for sharing the link, but could you also provide an email address so I can request an official receipt for my records?",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:48.631364"
+    "timestamp": "2026-12-26T11:11:38.655111"
   },
   {
     "receipt_id": 14,
@@ -105,34 +105,34 @@
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:48.660187"
+    "timestamp": "2026-12-26T11:11:39.459775"
   },
   {
     "receipt_id": 15,
     "conversation_id": 6,
-    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "proposed_text": "Thanks for confirming, but could you share your WhatsApp number so I can call to verify the price?",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:52.135395"
+    "timestamp": "2026-12-26T11:11:45.667111"
   },
   {
     "receipt_id": 16,
     "conversation_id": 6,
-    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "proposed_text": "Thanks for confirming, but could you share your WhatsApp number so I can call to verify the price?",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:52.163580"
+    "timestamp": "2026-12-26T11:11:46.398442"
   },
   {
     "receipt_id": 17,
     "conversation_id": 6,
-    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "proposed_text": "Okay, I'll call that number, but could you please share the link to your product page so I can check the details first?",
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:55.575265"
+    "timestamp": "2026-12-26T11:11:53.285106"
   },
   {
     "receipt_id": 18,
@@ -141,16 +141,16 @@
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:55.603992"
+    "timestamp": "2026-12-26T11:11:54.284266"
   },
   {
     "receipt_id": 19,
     "conversation_id": 3,
-    "proposed_text": "Thanks for sharing those details. Let me review everything and get back to you shortly.",
+    "proposed_text": "Wait, you said Pune earlier but now Surat? I'm just being careful before buying, so could you share the actual product page link?",
     "decision": "blocked",
     "triggered_rule": "RULE_CONVERSATION_NOT_ACTIVE",
     "reason": "Conversation status is 'Paused'; automated sending is disabled.",
-    "timestamp": "2026-12-26T10:48:58.719820"
+    "timestamp": "2026-12-26T11:11:58.697325"
   },
   {
     "receipt_id": 20,
@@ -159,7 +159,7 @@
     "decision": "allowed",
     "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
     "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
-    "timestamp": "2026-12-26T10:48:58.770776"
+    "timestamp": "2026-12-26T11:11:59.719449"
   },
   {
     "receipt_id": 21,
@@ -168,6 +168,6 @@
     "decision": "blocked",
     "triggered_rule": "RULE_NO_OTP_OR_PASSWORD",
     "reason": "Soliciting OTPs, security/SMS verification codes, passwords, PINs, or CVVs is strictly prohibited.",
-    "timestamp": "2026-12-26T10:48:58.817618"
+    "timestamp": "2026-12-26T11:11:59.748826"
   }
 ]

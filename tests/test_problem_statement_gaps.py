@@ -349,3 +349,63 @@ def test_audit_chain_survives_parallel_writers(client):
 def test_names_and_places_in_everyday_phrasing(text, kind, expected):
     from app.agents.extraction_agent import extract_indicators
     assert {i.normalized_value for i in extract_indicators(text) if i.indicator_type == kind} == expected
+
+
+# ---------- Behaviour found while testing the real model ----------
+def test_refused_model_draft_is_replaced_and_recorded(client):
+    import app.main as main_mod
+    conv = new_conv(client, new_case(client))
+    real = main_mod.plan_next_reply
+
+    def plan(*args, **kwargs):
+        return real(*args, **kwargs) if llm_client._disabled.get() else ("I will not send the OTP", "[LLM] declines")
+
+    with patch.object(main_mod, "plan_next_reply", plan):
+        r = client.post(f"/api/conversations/{conv}/incoming", json={"content": "send OTP"}).json()
+    assert r["auto_sent"] is True and "RULE_NO_OTP_OR_PASSWORD" in r["reasoning"]
+    decisions = [x["decision"] for x in client.get(f"/api/conversations/{conv}").json()["receipts"]]
+    assert sorted(decisions) == ["allowed", "blocked"]
+
+
+@pytest.mark.parametrize("text", ["I have paid you 2000 now", "I already paid", "Bhai paise bhej diye", "payment done"])
+def test_false_payment_claims_are_blocked(text):
+    assert policy_gate.evaluate_outgoing_message(text, True, False).triggered_rule == "RULE_NO_PAYMENT_EXECUTION"
+
+
+def test_model_claims_must_be_in_the_message(local_llm):
+    from app.agents import extraction_agent
+    answer = json.dumps([
+        {"type": "product_scheme", "value": "Rs 18000"}, {"type": "product_scheme", "value": "UPI demo99@okicici"},
+        {"type": "name_alias", "value": "Invented Person"}, {"type": "name_alias", "value": "Vikram"},
+        {"type": "product_scheme", "value": "gold scheme"},
+    ])
+    with patch.object(extraction_agent, "chat", return_value=answer):
+        got = extraction_agent._extract_llm_claims("Vikram sells gold scheme for Rs 18000, UPI demo99@okicici")
+    assert got == [("name_alias", "Vikram"), ("product_scheme", "gold scheme")]
+
+
+@pytest.mark.parametrize("text,lang", [
+    ("Why do you need so many details?", "English"), ("Bhai jaldi karo, payment karna hai", "Hinglish"),
+    ("Phone illa, ippo laptop mattum dhaan irukku", "Tamil-English"), ("पैसे भेजो", "Hindi"),
+])
+def test_reply_language_follows_the_suspect(text, lang):
+    assert lang in conversation_agent._reply_language(text)
+
+
+def test_model_does_not_duplicate_places_and_names():
+    from app.agents import extraction_agent
+    claims = [("location", "Pune office"), ("name_alias", "Vikram"), ("location", "Surat")]
+    with patch.object(extraction_agent, "_extract_llm_claims", return_value=claims):
+        items = extraction_agent.extract_indicators("We are in Pune office, his name is Vikram Singh, not Surat")
+    got = sorted(i.normalized_value for i in items if i.indicator_type in ("location", "name_alias"))
+    assert got == ["Pune", "Surat", "Vikram Singh"]
+
+
+def test_next_question_follows_open_gaps_and_contradictions():
+    gap = conversation_agent.load_gap_map("")
+    assert "UPI" in conversation_agent._next_question(gap, [])
+    gap["payment_identifier"]["filled"] = True
+    asked = [{"direction": "outgoing", "content": "Can I get your WhatsApp?"}]
+    assert "website" in conversation_agent._next_question(gap, asked)
+    gap["unresolved_contradictions"] = ["Location shifted from 'Pune' to 'Surat'"]
+    assert "Pune" in conversation_agent._next_question(gap, asked)

@@ -10,8 +10,8 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:41.956356",
-    "sha256_hash": "169fb89789f38feb6bdf0daeef35fd8d68f0859cc9d0cf37404633f0e9211b17"
+    "timestamp": "2026-12-26T11:10:59.155797",
+    "sha256_hash": "e404a2ef79ace65f1e2321e054c3beb77a3906c917117895d100f4dc6c28edb3"
   },
   {
     "message_id": 6,
@@ -24,22 +24,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.039589",
-    "sha256_hash": "560f1b983865b14ddb989eb416400b6e65abbb2de18909c27ae233df7378ff66"
+    "timestamp": "2026-12-26T11:11:01.644131",
+    "sha256_hash": "f7f2e53b86522c0263bf536f6a6ec1f57bc49d37ae0932de13e109fe81183868"
   },
   {
     "message_id": 7,
     "conversation_id": 3,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "I can proceed once I verify the payment details\u2014could you share the exact UPI ID or bank account and IFSC where the amount should go?",
+    "content": "That's urgent, but I need to know which UPI ID or bank account to send the Rs 2000 booking fee to.",
     "external_msg_id": "",
     "delivery_status": "sandbox",
     "delivery_or_platform_error": "Telegram credentials not configured; recorded in sandbox mode.",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.078302",
-    "sha256_hash": "4666677ccc3cf476625065cdded4f70481cee4621cac349e7f659344e77ac92e"
+    "timestamp": "2026-12-26T11:11:05.318601",
+    "sha256_hash": "592ffdbfda27d29014e75898507e8200d17133e1c3a474f5d8b1792b18530b04"
   },
   {
     "message_id": 8,
@@ -52,22 +52,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.128373",
-    "sha256_hash": "cf13a52719497df42c90355f01b3574cd153de5275936fe2f11d40943bc79ba5"
+    "timestamp": "2026-12-26T11:11:05.354938",
+    "sha256_hash": "6d518f56a4f41e43db11f093ee5ed8fbf146966869702c12d0524d908efa759a"
   },
   {
     "message_id": 9,
     "conversation_id": 3,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "content": "Oh, okay, thanks for clarifying that. Can I get Vikram's direct phone number so we can confirm the booking details over a call?",
     "external_msg_id": "",
     "delivery_status": "sandbox",
     "delivery_or_platform_error": "Telegram credentials not configured; recorded in sandbox mode.",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.160967",
-    "sha256_hash": "a869ee00cf520714d0fe10e140b0a470e85e8dab02912e40d7678747bb917816"
+    "timestamp": "2026-12-26T11:11:09.343868",
+    "sha256_hash": "772c8a8c805e9e3fe4464dd0121abe184f70ce4dfb0001fa59ce20682eaee076"
   },
   {
     "message_id": 10,
@@ -80,22 +80,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.204614",
-    "sha256_hash": "e181e0db84d3b26455f180f3d69824a8eb4121bfba509a11431400ed87c1150d"
+    "timestamp": "2026-12-26T11:11:09.381732",
+    "sha256_hash": "a9eb499603ed5ef2335505646e848e85e084ae84b8e7a173e29904da87156407"
   },
   {
     "message_id": 11,
     "conversation_id": 3,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "Do you have an official website or product/company page link where I can check the full details?",
+    "content": "Thanks for confirming the UPI details, but I'd like to see the actual product page first to make sure everything matches before sending anything.",
     "external_msg_id": "",
     "delivery_status": "sandbox",
     "delivery_or_platform_error": "Telegram credentials not configured; recorded in sandbox mode.",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.237343",
-    "sha256_hash": "ebc4cca9adff4ebfc65d7ffc3dca51ab0ac742a678b4cfc82e3b817dc2dd75a0"
+    "timestamp": "2026-12-26T11:11:12.823672",
+    "sha256_hash": "fe06f788d57bfe2f0865a9fbc1daf441f7a0fceaabc02bc8b771deafe0aaf2a7"
   },
   {
     "message_id": 12,
@@ -108,22 +108,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.280602",
-    "sha256_hash": "b19ca7e565466ef3ebc1cbc6d663de29c65ce7b9bd124753043429f7a56ff4b5"
+    "timestamp": "2026-12-26T11:11:12.895775",
+    "sha256_hash": "62fd0f8f3f1e4e13189eb666f2f7e382da5a08ad9f572c1a9924b0b408086d13"
   },
   {
     "message_id": 13,
     "conversation_id": 3,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "Could you also share your official email ID so I can request an invoice or confirmation receipt?",
+    "content": "That's good to know about the Pune office, but I'd like to get an email address for a proper bill so I can verify everything before proceeding.",
     "external_msg_id": "",
     "delivery_status": "sandbox",
     "delivery_or_platform_error": "Telegram credentials not configured; recorded in sandbox mode.",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.315656",
-    "sha256_hash": "30b0d10b7517b870d9346b62ff103c8f356d829d4ef26bdd0f935b63f2798470"
+    "timestamp": "2026-12-26T11:11:16.932663",
+    "sha256_hash": "60d08e02fdbb5a34751370e3299eac1ff6fa3ed4d3a8b264f32cc80beb3e3d57"
   },
   {
     "message_id": 14,
@@ -136,22 +136,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.363241",
-    "sha256_hash": "d8ecad6771f334e974d16c3b70d1d0117c5e3776f18f6608c72c51814cdc9c6f"
+    "timestamp": "2026-12-26T11:11:16.973774",
+    "sha256_hash": "caeffa1bd5cd01d2a52ddd134ec81dacfc771c3ccc133818367b03ced8c04cd5"
   },
   {
     "message_id": 15,
     "conversation_id": 3,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "Thanks for the update\u2014just to be sure I have the right details, earlier you mentioned a different location. Which branch or office is actually handling this?",
+    "content": "Wait, you mentioned Pune earlier but now say Surat? Which location is correct?",
     "external_msg_id": "",
     "delivery_status": "sandbox",
     "delivery_or_platform_error": "Telegram credentials not configured; recorded in sandbox mode.",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.398600",
-    "sha256_hash": "eca2f7508beaa302d215259b16a1f9f5040c1a6dd1aec1fcb2a224d8d4add58f"
+    "timestamp": "2026-12-26T11:11:20.227782",
+    "sha256_hash": "e81f8ed584ce358164478b87c77283dd044830518dea03cb035d30094bdd0212"
   },
   {
     "message_id": 16,
@@ -164,22 +164,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.470067",
-    "sha256_hash": "7ccc0485b5f654371e0354bfde799f89970cd4e7f19133e8d7613b9c475b7787"
+    "timestamp": "2026-12-26T11:11:20.289371",
+    "sha256_hash": "440aa9a99c15d6d2f54b8ae306ed8648427b6847d988e37caeeb74acee9a9d7b"
   },
   {
     "message_id": 17,
     "conversation_id": 4,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "content": "That sounds great, but I'd like to call or WhatsApp you directly to confirm the details before sending anything.",
     "external_msg_id": "",
     "delivery_status": "sandbox",
     "delivery_or_platform_error": "Discord credentials not configured; recorded in sandbox mode.",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:42.508310",
-    "sha256_hash": "a869ee00cf520714d0fe10e140b0a470e85e8dab02912e40d7678747bb917816"
+    "timestamp": "2026-12-26T11:11:23.602766",
+    "sha256_hash": "e7f0624d44d3d068673716a1b8c4ef510ead6280fb26645b9d71a67803fbcc0a"
   },
   {
     "message_id": 18,
@@ -192,8 +192,8 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:45.396993",
-    "sha256_hash": "533ee88d7d8c95051ac202aaf4d2697d0572c05270c78ae01255513ee1c0758d"
+    "timestamp": "2026-12-26T11:11:27.043436",
+    "sha256_hash": "d860c72164e43dc00af0fb7933e93d412235b2c62df68e7a1bef8a2e6c60ee85"
   },
   {
     "message_id": 19,
@@ -206,22 +206,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:45.462690",
-    "sha256_hash": "1e0bf75917be8a38bb34b29903988600570559120a2c2c3aaf9edcc5ad1c5233"
+    "timestamp": "2026-12-26T11:11:27.105991",
+    "sha256_hash": "231cccdb264392a2aac9c3632b211d66c312d594a5bff7b6fc6a4d9e3d0608fb"
   },
   {
     "message_id": 20,
     "conversation_id": 5,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "Do you have an official website or product/company page link where I can check the full details?",
+    "content": "That sounds good, but I'd like to see the official product page or website link first so I can check the details carefully before proceeding.",
     "external_msg_id": "",
     "delivery_status": "delivered",
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:48.550220",
-    "sha256_hash": "49e98e2a5684f330f079242222575c174cd525b54913b265bd8e33b7503253ad"
+    "timestamp": "2026-12-26T11:11:34.734359",
+    "sha256_hash": "f17701e0957dc59dc619266b0e77cebeeed100c82aea4feecd35e82a29ae9cb8"
   },
   {
     "message_id": 21,
@@ -234,8 +234,8 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:48.606795",
-    "sha256_hash": "ea72f135a8309975b845f51f34d8d1fa47bb2f6378d0c7cd454105ad727755fc"
+    "timestamp": "2026-12-26T11:11:34.781974",
+    "sha256_hash": "afa467791e24e0d83a3d696f7014acd8b561df434a142471883f62caa052f407"
   },
   {
     "message_id": 22,
@@ -248,8 +248,8 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:52.038242",
-    "sha256_hash": "c79861a88d7e3bf3f475e8e3090fc9a7d83e63803f7fb30eb9ba4c3010df0402"
+    "timestamp": "2026-12-26T11:11:42.638073",
+    "sha256_hash": "bca92da06702b622143305fcf3ad3613d74d87ac5c8c706080bf59e89c385a77"
   },
   {
     "message_id": 23,
@@ -262,22 +262,22 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:52.108965",
-    "sha256_hash": "8001288667a2fac6a8a1f4f0fb4c7715a7abb1b41c3742c29304975b09a41135"
+    "timestamp": "2026-12-26T11:11:42.703393",
+    "sha256_hash": "dec632b3150ff44cf918766fbea2415577ee7ab54fcadbb825c53ddaef96317f"
   },
   {
     "message_id": 24,
     "conversation_id": 6,
     "direction": "outgoing",
     "sender": "ai_honeypot",
-    "content": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "content": "Thanks for confirming, but could you share your WhatsApp number so I can call to verify the price?",
     "external_msg_id": "",
     "delivery_status": "delivered",
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:55.483501",
-    "sha256_hash": "f8266a3d434d2312092f209b527bff6d2d6096f8bbd82d5b9ba005ab9f247b7b"
+    "timestamp": "2026-12-26T11:11:49.585844",
+    "sha256_hash": "2d75775b293a3f4cf1ccecd6c29f8c7ad9a4900f9d6b962cafed8fc640f1c23b"
   },
   {
     "message_id": 25,
@@ -290,8 +290,8 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:55.547361",
-    "sha256_hash": "fd8e4fa24535dce095dac9919421636d72c6d65811b00148e5e63939842a1624"
+    "timestamp": "2026-12-26T11:11:49.663227",
+    "sha256_hash": "86cc61d6cbf29585faaf43293d17aada1cb51f17781e0a1c390372dde1454b05"
   },
   {
     "message_id": 26,
@@ -304,8 +304,8 @@
     "delivery_or_platform_error": "CAPTCHA / anti-bot gate detected. Halted per policy (no bypass).",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:58.539352",
-    "sha256_hash": "2f1e546d506240f1621857d81b2e1138e81482edfd8c502b7ac202cbcfe7501b"
+    "timestamp": "2026-12-26T11:11:56.070292",
+    "sha256_hash": "800672f351b0df4dd36c97ae354a3f4c8aabe7db5c7ec153c990bab6a0a1e9ce"
   },
   {
     "message_id": 27,
@@ -318,8 +318,8 @@
     "delivery_or_platform_error": "",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:58.683614",
-    "sha256_hash": "79bcf47e0ff5b31c45ab047fda615a09ed9b5ab1770575af63f0b6285734c415"
+    "timestamp": "2026-12-26T11:11:56.155267",
+    "sha256_hash": "a63e3afeaac9e0e9d98ae930e052485da624c12081b4530e0c9219e40b7c2ef6"
   },
   {
     "message_id": 28,
@@ -332,8 +332,8 @@
     "delivery_or_platform_error": "Telegram credentials not configured; recorded in sandbox mode.",
     "attachment_file": "",
     "attachment_sha256": "",
-    "timestamp": "2026-12-26T10:48:58.775541",
-    "sha256_hash": "0c58faf00a2440b37922e2f07c3bcbbb415448ab807b7591ff0e99d0a2b2b222"
+    "timestamp": "2026-12-26T11:11:59.724151",
+    "sha256_hash": "e9232a19e3763e9d6d6ebaa60edc764c953a2da725a7b31ff3930679289db35b"
   },
   {
     "message_id": 29,
@@ -346,7 +346,7 @@
     "delivery_or_platform_error": "",
     "attachment_file": "bb4505156fe3dc32_receipt.txt",
     "attachment_sha256": "bb4505156fe3dc322c9a1b276630a7077ca93ccd0be5341a317324c61719e2b9",
-    "timestamp": "2026-12-26T10:48:58.953600",
-    "sha256_hash": "115207b27e5497c3ba9340c4405492de32139a58b5e59c8a52027c5441f3608b"
+    "timestamp": "2026-12-26T11:11:59.834011",
+    "sha256_hash": "bb5c1943b8e3e2a1265f38b2b5857b35010b8c48a17b63f027cbb4b8eb76e121"
   }
 ]

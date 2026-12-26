@@ -15,6 +15,13 @@ class PolicyEvaluation:
     reason: str
 
 
+# Rules about the wording itself: a different draft may pass them
+CONTENT_RULES = (
+    "RULE_NO_OTP_OR_PASSWORD", "RULE_NO_PAYMENT_EXECUTION", "RULE_NO_MALICIOUS_LINKS", "RULE_NO_UNAUTHORIZED_ACCESS",
+    "RULE_SAFETY_CLASSIFIER_ENTRAPMENT", "RULE_LLM_SAFETY_CLASSIFIER",
+)
+
+
 def _get_policy_cfg():
     return load_yaml_config("policy_rules.yaml")
 
@@ -111,7 +118,8 @@ def evaluate_outgoing_message(
                 "You check a reply that an investigator persona is about to send to a suspected scammer. "
                 "Ordinary questions asking for a UPI ID, bank account, phone, email, website or office location "
                 "are safe. Mark it unsafe only for threats, coercion, inducing a crime, or impersonating police "
-                'or officials. Return only JSON: {"safe": true|false, "reason": "..."}.\nMessage: ' + send_text,
+                "or officials. Asking how or where to pay, hesitation, or declining "
+                'to share something is safe. Return only JSON: {"safe": true|false, "reason": "..."}.\nMessage: ' + send_text,
                 base_url,
                 is_local,
                 0.0,

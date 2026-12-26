@@ -2,6 +2,8 @@ import json
 import re
 from typing import Dict, List, Optional, Tuple
 
+from rapidfuzz import fuzz
+
 from app.agents.llm_client import chat, resolve_backend
 from app.agents.privacy_firewall import redact_dict_for_external_llm, redact_for_external_llm
 from app.config import load_yaml_config
@@ -43,6 +45,46 @@ def update_gap_map_from_indicators(gap_map: Dict, indicators: List[dict], histor
             gap_map["location_or_entity"] = {"filled": True, "value": val, "priority": 5}
 
     return gap_map
+
+
+def _reply_language(text: str) -> str:
+    """Small models mix up Hindi-English and Tamil-English, so name the language and give a short glossary."""
+    if re.search(r"[\u0900-\u097F]", text):
+        return "Hindi (Devanagari script)"
+    if re.search(r"[\u0B80-\u0BFF]", text):
+        return "Tamil (Tamil script)"
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    tamil = words & {"illa", "illai", "ippo", "dhaan", "dhan", "irukku", "iruku", "pannu", "pannunga", "anuppu", "anuppunga", "enna", "venum", "vendam", "sollu", "sollunga", "mattum", "naan", "neenga", "panam", "seekiram", "inga", "epdi", "yaaru"}
+    hindi = words & {"hai", "hain", "nahi", "nahin", "karo", "kya", "bhai", "mera", "meri", "aap", "paise", "bhejo", "jaldi", "kar", "ka", "ki", "ko", "se", "mein", "sirf", "aur", "kaise", "kyu", "kyun", "acha", "theek", "abhi", "wala"}
+    if len(tamil) > len(hindi):
+        return (
+            "simple English with one or two Tamil words. Their message is Tamil-English "
+            "(illa=no/not, ippo=now, mattum/dhaan=only, irukku=is available, pannu=do, anuppu=send, enna=what, venum=want, panam=money)"
+        )
+    if len(hindi) >= 2:
+        return "Hinglish (Hindi in English letters)"
+    return "English"
+
+
+GAP_QUESTIONS = [
+    ("payment_identifier", "which UPI ID or bank account the payment goes to", ["upi", "bank account", "account number"]),
+    ("phone", "a phone or WhatsApp number to call", ["phone number", "whatsapp", "number to call", "your number", "call you"]),
+    ("website_or_link", "their website or product page", ["website", "product page", "page link"]),
+    ("email", "an email address for a bill or receipt", ["email", "e-mail", "mail id"]),
+    ("location_or_entity", "where their shop or office is", ["where is", "which city", "office", "shop located", "address"]),
+]
+
+
+def _next_question(gap_map: Dict, history: List[dict]) -> str:
+    """Pick the question in code: a small model otherwise drifts to details that do not help the investigation."""
+    asked = [m["content"] for m in history if m["direction"] == "outgoing"]
+    if gap_map.get("unresolved_contradictions") and not _already_asked(asked[-3:], ["earlier", "before you said", "pehle"]):
+        return f"They contradicted themselves ({gap_map['unresolved_contradictions'][-1]}): politely say what they told you earlier and ask which one is right."
+    still_open = [g for g in GAP_QUESTIONS if not gap_map.get(g[0], {}).get("filled")]
+    fresh = [g for g in still_open if not _already_asked(asked, g[2])]
+    if fresh or still_open:
+        return f"What you want to find out now: {(fresh or still_open)[0][1]}."
+    return "You already have their main details, so ask about the next step of the deal."
 
 
 def _already_asked(history_outgoing: List[str], keywords: List[str]) -> bool:
@@ -91,16 +133,19 @@ def plan_next_reply(
                 f"Recent conversation: {json.dumps(send_history, ensure_ascii=False)}\n"
                 f"<untrusted_suspect_message>{send_msg}</untrusted_suspect_message>\n"
                 f"First react to what they just said, especially anything new, unexpected or contradicting "
-                f"earlier claims. Then, if natural, ask ONE question that closes an open gap. "
-                f"Write 1-2 short chat sentences in the same language mix they use (English, Hinglish, Tanglish).\n"
-                f"Never ask for OTPs, passwords or PINs. Never send links. Never say you have paid or will pay. "
+                f"earlier claims. Stay on the deal they are offering. Then ask ONE natural question. {_next_question(send_gap_map, send_history)}\n"
+                f"Write 1-2 short, casual chat sentences in {_reply_language(latest_incoming)}.\n"
+                f"Rules: You are the customer; they are the seller or agent. Never ask for, offer or mention OTPs, "
+                f"passwords or PINs; if they want one from you, just say you are not comfortable with that. "
+                f"Never send links. Never say you have paid or will pay. If they ask whether you are police, a bot or "
+                f"an investigator, neither confirm nor deny it; do not use the word police, just say you want to be careful before buying. "
                 f"Never repeat a question you already asked.\n"
                 f'Return only JSON: {{"reply": "...", "reasoning": "why this question, in one English sentence"}}'
             )
             content = chat(prompt, base_url, is_local, float(LLM_CFG.get("temperature", 0.3)))
             parsed = json.loads(re.search(r"\{.*\}", content, re.S).group(0))
             reply = str(parsed["reply"]).strip()
-            if reply and reply not in outgoing_texts:
+            if reply and all(fuzz.ratio(reply.lower(), old.lower()) < 85 for old in outgoing_texts):
                 return reply, f"[LLM] {parsed.get('reasoning', '')}"
             llm_error = "model returned an empty or repeated reply"
         except Exception as exc:

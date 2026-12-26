@@ -28,7 +28,7 @@ from app.agents.conversation_agent import (
 from app.agents.correlation_agent import flag_unsupported_links, links_for_case, match_known_intelligence, run_correlation_for_case
 from app.agents.extraction_agent import extract_indicators
 from app.agents.llm_client import llm_disabled
-from app.agents.policy_gate import PolicyEvaluation, evaluate_outgoing_message
+from app.agents.policy_gate import CONTENT_RULES, PolicyEvaluation, evaluate_outgoing_message
 from app.agents.profiling_agent import profile_details, update_suspect_profile
 from app.config import ATTACHMENT_DIR, BASE_DIR, load_yaml_config, settings
 from app.connectors.discord_connector import DiscordConnector
@@ -408,16 +408,31 @@ def process_incoming_pipeline(
     outgoing_count = db.query(Message).filter(Message.conversation_id == conv.id, Message.direction == "outgoing").count()
     allowed_accounts = scope_cfg.get("allowed_accounts")
     out_of_scope = bool(allowed_accounts) and (conv.suspect_handle not in allowed_accounts)
-    gate = evaluate_outgoing_message(
-        proposed_reply,
-        case_approved=(case.approval_status == "Approved") if case else False,
-        kill_switch_active=RUNTIME_STATE["kill_switch"],
-        conversation_status=conv.status,
-        target_out_of_scope=out_of_scope,
-        turns_sent=outgoing_count,
-        max_turns=scope_cfg.get("max_turns"),
-        use_local_model=is_sensitive,
-    )
+
+    def check(text: str) -> PolicyEvaluation:
+        return evaluate_outgoing_message(
+            text,
+            case_approved=(case.approval_status == "Approved") if case else False,
+            kill_switch_active=RUNTIME_STATE["kill_switch"],
+            conversation_status=conv.status,
+            target_out_of_scope=out_of_scope,
+            turns_sent=outgoing_count,
+            max_turns=scope_cfg.get("max_turns"),
+            use_local_model=is_sensitive,
+        )
+
+    gate = check(proposed_reply)
+    if gate.triggered_rule in CONTENT_RULES and reasoning.startswith("[LLM]"):
+        # Record the refused draft, then try the rule-based reply so that one bad draft does not stall the conversation
+        db.add(PolicyReceipt(
+            conversation_id=conv.id, proposed_text=proposed_reply, decision=gate.decision,
+            triggered_rule=gate.triggered_rule, classifier_flag=gate.classifier_flag, reason=gate.reason,
+        ))
+        with llm_disabled():
+            proposed_reply, reasoning = plan_next_reply(content, "", "", gap_map, history)
+        reasoning = f"[Template fallback, model's draft refused by {gate.triggered_rule}] " + reasoning.split("] ", 1)[-1]
+        conv.last_reasoning, conv.pending_draft = reasoning, proposed_reply
+        gate = check(proposed_reply)
     receipt = PolicyReceipt(
         conversation_id=conv.id,
         proposed_text=proposed_reply,
