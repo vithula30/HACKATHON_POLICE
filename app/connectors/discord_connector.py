@@ -1,4 +1,5 @@
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 import httpx
 
 from app.config import load_yaml_config, settings
@@ -89,7 +90,8 @@ class DiscordConnector(PlatformConnector):
                 author = m.get("author", {})
                 if author.get("bot"):
                     continue
-                text = (m.get("content") or "").strip()
+                files = [{"ref": a["url"], "name": a.get("filename", "file")} for a in m.get("attachments", [])]
+                text = (m.get("content") or "").strip() or " ".join(f"[Attachment: {f['name']}]" for f in files)
                 if not text:
                     continue
                 results.append(
@@ -99,6 +101,7 @@ class DiscordConnector(PlatformConnector):
                         "sender_handle": f"@{author.get('username', author.get('id', 'discord_user'))}",
                         "external_msg_id": str(m["id"]),
                         "text": text,
+                        "attachments": files,
                     }
                 )
             return results
@@ -129,7 +132,15 @@ class DiscordConnector(PlatformConnector):
         return self.receive_messages()
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"supported": True, "note": "Discord CDN attachment URLs supported for authorized channels."}
+        """Download one received file; only Discord's own CDN hosts are fetched."""
+        if urlparse(attachment_ref).hostname not in ("cdn.discordapp.com", "media.discordapp.net"):
+            return {"ok": False, "error": "Not a Discord CDN address"}
+        try:
+            resp = httpx.get(attachment_ref, timeout=30.0)
+            resp.raise_for_status()
+            return {"ok": True, "data": resp.content}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     def report_limits(self) -> str:
         return "Requires Message Content Intent enabled in Discord Developer Portal for reading message text."

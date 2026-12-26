@@ -77,8 +77,16 @@ class TelegramConnector(PlatformConnector):
         results = []
         for upd in data.get("result", []):
             msg = upd.get("message") or upd.get("edited_message")
-            if not msg or "text" not in msg:
+            if not msg:
                 continue
+            files = [
+                {"ref": f["file_id"], "name": f.get("file_name", f"{kind}_{msg.get('message_id')}{ext}")}
+                for kind, ext in (("photo", ".jpg"), ("document", ""), ("audio", ".mp3"), ("voice", ".ogg"), ("video", ".mp4"))
+                if (f := msg.get(kind) if kind != "photo" else (msg.get("photo") or [None])[-1])
+            ]
+            text = msg.get("text") or msg.get("caption") or " ".join(f"[Attachment: {f['name']}]" for f in files)
+            if not text:
+                text = "[Unsupported Telegram message type]"
             chat = msg.get("chat", {})
             sender = msg.get("from", {})
             results.append(
@@ -87,7 +95,8 @@ class TelegramConnector(PlatformConnector):
                     "chat_id": str(chat.get("id")),
                     "sender_handle": f"@{sender.get('username')}" if sender.get("username") else str(sender.get("id")),
                     "external_msg_id": str(msg.get("message_id")),
-                    "text": msg["text"],
+                    "text": text,
+                    "attachments": files,
                 }
             )
         return results
@@ -112,7 +121,17 @@ class TelegramConnector(PlatformConnector):
         return []  # Telegram Bot API only delivers updates via webhook/getUpdates
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"supported": True, "note": "Telegram getFile API supported for authorized media."}
+        """Download one received file by its file_id."""
+        try:
+            info = httpx.get(f"{self.base_url}/getFile", params={"file_id": attachment_ref}, timeout=self.timeout).json()
+            if not info.get("ok"):
+                return {"ok": False, "error": info.get("description", "getFile failed")}
+            url = self.base_url.replace("/bot", "/file/bot", 1) + "/" + info["result"]["file_path"]
+            resp = httpx.get(url, timeout=30.0)
+            resp.raise_for_status()
+            return {"ok": True, "data": resp.content}
+        except Exception as exc:
+            return {"ok": False, "error": type(exc).__name__}  # the message could contain the bot token
 
     def report_limits(self) -> str:
         return "Telegram Bot API cannot initiate DMs to arbitrary users; test participant must message the bot first."

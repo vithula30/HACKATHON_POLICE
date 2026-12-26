@@ -29,6 +29,7 @@ def evaluate_outgoing_message(
     max_turns: int | None = None,
     use_local_model: bool = False,
     human_authored: bool = False,
+    initiation_not_approved: bool = False,
 ) -> PolicyEvaluation:
     """Run deterministic policy-as-code rules and secondary safety classifier from policy_rules.yaml."""
     cfg = _get_policy_cfg()
@@ -72,6 +73,14 @@ def evaluate_outgoing_message(
             triggered_rule="RULE_SCOPE_BOUNDARY",
             classifier_flag="out_of_scope_account",
             reason="Contacting additional accounts outside approved scope requires fresh authorization.",
+        )
+
+    if initiation_not_approved:
+        return PolicyEvaluation(
+            decision="escalated",
+            triggered_rule="RULE_OUTBOUND_INITIATION_NOT_APPROVED",
+            classifier_flag="unapproved_initiation",
+            reason="The account has not written first, and this case's scope does not allow starting a conversation.",
         )
 
     for rule in cfg.get("deterministic_rules", []):

@@ -10,14 +10,15 @@ Built for the **Agentic AI-Powered Interactive Honeypots for Cybercrime Suspect 
 - **Explainable Correlation (Tier 1–3):** Generates link cards with source quotes and **plausible innocent explanations**; never auto-merges identities.
 - **Tamper-Evident Evidence Chain & Exports:** Immutable original messages (timestamped SHA-256) separated from AI annotations, mandatory HMAC-sealed hash-chained `AuditLog` with external signed anchor (`data/audit_anchor.json`) to catch row deletions, case-scoped audit/web-capture/PDF/CSV/XLSX/BSA-Section-63 ZIP exports with signed `manifest.json`, and `scripts/verify_package.py` (which rejects unlisted or modified files).
 - **Web Agent & Platform Connectors:**
-  - **Telegram, Discord & Email:** Official Telegram Bot API (with persisted `SystemState` offset and background polling), Discord Bot REST API v10 (with persisted `discord_offset`), and IMAP/SMTP Email connector (with quarantine of unknown senders).
+  - **Attachments:** Telegram and Discord files are downloaded, hashed and included in exports. Other platforms report attachments as not implemented.
+  - **Telegram, Discord & Email:** Official Telegram Bot API (with persisted `SystemState` offset and background polling), Discord Bot REST API v10 (with persisted `discord_offset` and background polling), and IMAP/SMTP Email connector (with quarantine of unknown senders).
   - **Messenger, Instagram DMs & X:** Official Graph/X API connector implementations (**untested** without live App Review / OAuth 2.0 user tokens; honestly marked `Restricted` until tokens are configured in `.env`).
-  - **E-Commerce Web Agent:** Requires an approved case, `allowed_domains` allowlist, and blocks internal/private IPs (SSRF protection). Uses Playwright when installed (with `httpx`+DOM fallback—screenshots and form submission require `playwright install chromium`), hard-stops on CAPTCHA/login walls, and supports interactive chat on `/test-sites/shop-alpha` and `/test-sites/shop-beta`.
+  - **E-Commerce Web Agent:** Requires an approved case, `allowed_domains` allowlist, and blocks internal/private IPs (SSRF protection). Drives a headless browser (Edge, Chrome or Playwright's Chromium). It finds the chat box or enquiry form from the page itself, follows contact links when the landing page has none, reads the reply, and saves a hashed DOM snapshot and screenshot at each step. It hard-stops on CAPTCHA/login walls. Three test shops with different layouts are built in (`/test-sites/shop-alpha`, `shop-beta`, `shop-gamma`).
 
 ## Setup & Installation
 ```powershell
 python -m pip install -r requirements.txt
-playwright install chromium
+playwright install chromium   # skip if Edge or Chrome is installed
 ollama pull qwen3.5:4b
 copy .env.example .env
 # Edit .env to set AUTH_SECRET and passwords for investigator / supervisor / viewer
@@ -38,7 +39,9 @@ Open `http://127.0.0.1:8000` and click **Login** to sign in.
 
 ## Known Limitations
 - **Untested Social Connectors:** Facebook Messenger, Instagram DMs, and X (Twitter) connector code is written against official Meta Graph and X API v2 documentation, but **untested** against live Meta/X accounts.
-- **Playwright Browser Binaries:** `playwright` is pinned in `requirements.txt`, but Chromium must be installed via `playwright install chromium` for visual PNG screenshots and live form submission; otherwise the agent falls back to `httpx` DOM inspection and honestly reports `unavailable_no_playwright`.
+- **Website agent:** Needs Edge, Chrome or `playwright install chromium`; without one, pages can be read but not messaged. Resources from domains outside the case's approved list are blocked, so a third-party chat widget works only if its domain is approved too. Each message opens a fresh page, so a site that ties a chat to one browser session sees a new visitor each time.
+- **Scripted benchmark:** Replays three fixed scenarios through the rule engine without the LLM. It checks for regressions and does not measure real-world accuracy.
+- **Discord:** One configured channel is polled.
 - **Legal Admissibility:** The exported `section_63_certificate.txt` is a draft template and must be reviewed by legal counsel before court submission.
 
 ## Reset Local Database & Anchors

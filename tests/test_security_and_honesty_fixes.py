@@ -25,7 +25,7 @@ def test_delivery_status_honest_sandbox_and_restricted_never_delivered():
     init_db()
     sup = auth_headers("supervisor")
     ref = f"CASE-DELIV-{uuid.uuid4().hex[:6]}"
-    c = client.post("/api/cases", headers=sup, json={"case_ref": ref, "title": "Delivery Honesty", "category": "Fake E-Commerce"}).json()
+    c = client.post("/api/cases", headers=sup, json={"case_ref": ref, "title": "Delivery Honesty", "category": "Fake E-Commerce", "permitted_scope": {"outbound_allowed": True}}).json()
     cid = c["id"]
     client.post(f"/api/cases/{cid}/approve", headers=sup)
     cv_tg = client.post("/api/conversations", headers=sup, json={"case_id": cid, "platform": "Telegram", "suspect_handle": "@sandbox_tg"}).json()["id"]

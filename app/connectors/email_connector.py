@@ -2,6 +2,7 @@ import email
 from email.message import EmailMessage
 from email.utils import parseaddr
 import imaplib
+import re
 import smtplib
 from typing import Any, Dict, List, Optional
 
@@ -67,20 +68,24 @@ class EmailConnector(PlatformConnector):
                 last_error=str(exc),
             )
 
-    def receive_messages(self, offset: Optional[int] = None) -> List[Dict[str, Any]]:
-        if not self.email_address or not self.app_password:
+    def receive_messages(self, offset: Optional[int] = None, senders: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """Reads only mail from the given case contacts, and leaves it unread in the mailbox."""
+        if not self.email_address or not self.app_password or not senders:
             return []
         results: List[Dict[str, Any]] = []
         try:
             with imaplib.IMAP4_SSL(self.imap_host, timeout=self.timeout) as imap:
                 imap.login(self.email_address, self.app_password)
                 imap.select("INBOX")
-                status, data = imap.search(None, "UNSEEN")
-                if status != "OK" or not data or not data[0]:
-                    return []
-                msg_nums = data[0].split()[-20:]
+                msg_nums = []
+                for addr in senders:
+                    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+", addr):
+                        continue
+                    status, data = imap.search(None, "UNSEEN", "FROM", f'"{addr}"')
+                    if status == "OK" and data and data[0]:
+                        msg_nums += data[0].split()[-20:]
                 for num in msg_nums:
-                    res, msg_data = imap.fetch(num, "(RFC822)")
+                    res, msg_data = imap.fetch(num, "(BODY.PEEK[])")
                     if res != "OK" or not msg_data or not msg_data[0]:
                         continue
                     raw_bytes = msg_data[0][1]
@@ -141,7 +146,7 @@ class EmailConnector(PlatformConnector):
         return []
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"supported": True, "note": "MIME attachments supported via IMAP."}
+        return {"ok": False, "error": f"{self.platform_name} attachments are not implemented"}
 
     def report_limits(self) -> str:
         return "Requires IMAP enabled and an App Password (e.g., Google App Password for Gmail)."

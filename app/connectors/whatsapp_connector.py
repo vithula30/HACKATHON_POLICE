@@ -101,7 +101,7 @@ class WhatsAppConnector(PlatformConnector):
         return []
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"supported": True, "note": "Media ID download supported via Meta Graph Media endpoint."}
+        return {"ok": False, "error": f"{self.platform_name} attachments are not implemented"}
 
     def report_limits(self) -> str:
         return "24-hour customer service window applies; outbound initiation outside 24h requires approved Meta message templates."

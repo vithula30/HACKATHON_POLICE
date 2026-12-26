@@ -1,14 +1,43 @@
+import json
 from typing import List, Dict
 from rapidfuzz import fuzz
 from sqlalchemy.orm import Session
 
+from app.agents.extraction_agent import extract_indicators
+from app.agents.llm_client import llm_disabled
 from app.config import load_yaml_config
-from app.database import Conversation, CorrelationLink, ExtractedIndicator, Message
+from app.database import Case, Conversation, CorrelationLink, ExtractedIndicator, Message
 
 
 _CORR_CFG = load_yaml_config("agents.yaml").get("correlation", {})
 INNOCENT_EXPLANATIONS = _CORR_CFG.get("innocent_explanations", {})
 TIER3_THRESHOLD = float(_CORR_CFG.get("tier3_similarity_threshold", 62))
+
+
+def match_known_intelligence(db: Session, indicators: List[ExtractedIndicator]) -> List[Dict]:
+    """Compare extracted indicators with identifiers investigators already recorded on any case."""
+    known: Dict[tuple, List[str]] = {}
+    for case in db.query(Case).all():
+        text = " \n ".join(_flatten(json.loads(case.known_identifiers_json or "{}")))
+        with llm_disabled():
+            for item in extract_indicators(text):
+                known.setdefault((item.indicator_type, item.normalized_value.lower()), []).append(case.case_ref)
+    return [
+        {
+            "conversation_id": i.conversation_id, "message_id": i.message_id, "case_refs": sorted(set(refs)),
+            "shared_indicator": f"{i.indicator_type}: {i.normalized_value}",
+        }
+        for i in indicators
+        if i.human_status != "Rejected" and (refs := known.get((i.indicator_type, i.normalized_value.lower())))
+    ]
+
+
+def _flatten(value) -> List[str]:
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [s for v in value for s in _flatten(v)]
+    return [str(value)] if value else []
 
 
 def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]:

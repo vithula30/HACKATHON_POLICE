@@ -84,7 +84,7 @@ class MetaGraphDMConnector(PlatformConnector):
         return []
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"supported": bool(self.token), "note": self._requirements}
+        return {"ok": False, "error": f"{self.platform_name} attachments are not implemented"}
 
     def report_limits(self) -> str:
         return self._requirements
@@ -187,7 +187,7 @@ class XDirectMessageConnector(PlatformConnector):
         return []
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"supported": bool(self.token), "note": self._requirements}
+        return {"ok": False, "error": f"{self.platform_name} attachments are not implemented"}
 
     def report_limits(self) -> str:
         return self._requirements

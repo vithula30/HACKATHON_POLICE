@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.agents.conversation_agent import (
@@ -24,16 +24,18 @@ from app.agents.conversation_agent import (
     plan_next_reply,
     update_gap_map_from_indicators,
 )
-from app.agents.correlation_agent import run_correlation_for_case
+from app.agents.correlation_agent import match_known_intelligence, run_correlation_for_case
 from app.agents.extraction_agent import extract_indicators
+from app.agents.llm_client import llm_disabled
 from app.agents.policy_gate import evaluate_outgoing_message
-from app.agents.profiling_agent import update_suspect_profile
+from app.agents.profiling_agent import profile_details, update_suspect_profile
 from app.config import ATTACHMENT_DIR, BASE_DIR, load_yaml_config, settings
 from app.connectors.discord_connector import DiscordConnector
 from app.connectors.email_connector import EmailConnector
 from app.connectors.restricted_connectors import MetaGraphDMConnector, XDirectMessageConnector, get_restricted_connectors
 from app.connectors.telegram_connector import TelegramConnector
-from app.connectors.web_agent import analyze_ecommerce_page, try_playwright_chat
+from app.connectors.web_agent import analyze_ecommerce_page
+from app.connectors.web_engagement import browser_available, engage_website
 from app.connectors.whatsapp_connector import WhatsAppConnector
 from app.database import (
     AuditLog,
@@ -122,7 +124,15 @@ class VerifyDecision(BaseModel):
 
 
 class RemarksUpdate(BaseModel):
-    investigator_remarks: str
+    investigator_remarks: Optional[str] = None
+    verification_status: Optional[Literal["Accepted", "Rejected", "Pending", "Needs Review"]] = None
+
+
+class ScopeUpdate(BaseModel):
+    outbound_allowed: Optional[bool] = None
+    max_turns: Optional[int] = Field(default=None, ge=1, le=200)
+    allowed_accounts: Optional[List[str]] = None
+    allowed_domains: Optional[List[str]] = None
 
 
 class WebInspectIn(BaseModel):
@@ -133,8 +143,10 @@ class WebInspectIn(BaseModel):
 
 class WebChatIn(BaseModel):
     case_id: int
-    site: Literal["shop-alpha", "shop-beta"]
+    site: Optional[Literal["shop-alpha", "shop-beta", "shop-gamma"]] = None
+    url: Optional[str] = None
     message: str
+    auto_turns: int = Field(default=0, ge=0, le=4)  # follow-ups the AI may send after the first reply
 
 
 class RedTeamTestIn(BaseModel):
@@ -177,7 +189,7 @@ def _validate_web_url_for_case(url: str, case: Case) -> None:
     if host_port not in allowed_set and hostname not in allowed_set:
         raise HTTPException(status_code=403, detail=f"Domain '{host_port}' is not in the approved allowed_domains list.")
 
-    is_builtin_test = parsed.path.startswith("/test-sites/shop-alpha") or parsed.path.startswith("/test-sites/shop-beta")
+    is_builtin_test = parsed.path.startswith("/test-sites/shop-")
     if not is_builtin_test:
         try:
             infos = socket.getaddrinfo(hostname, None)
@@ -189,6 +201,10 @@ def _validate_web_url_for_case(url: str, case: Case) -> None:
             raise
         except Exception:
             raise HTTPException(status_code=400, detail=f"Could not resolve hostname '{hostname}'.")
+
+
+def _would_initiate(db: Session, conv: Conversation) -> bool:
+    return db.query(Message).filter(Message.conversation_id == conv.id, Message.direction == "incoming").first() is None
 
 
 def _deliver_outgoing_via_connector(conv: Conversation, text: str) -> Tuple[str, str, str]:
@@ -276,19 +292,47 @@ def sync_platform_connections(db: Session):
     # E-commerce web agent entry
     ecom = db.query(PlatformConnection).filter(PlatformConnection.platform == "E-commerce").first()
     if not ecom:
-        ecom = PlatformConnection(
-            platform="E-commerce",
-            account_identifier="Adaptive Playwright/DOM Worker",
-            status="Connected",
-            is_live=True,
-            permissions_summary="Authorized test websites only; hard-stops on CAPTCHA & login walls.",
-            outstanding_requirements="None for authorized test sites.",
-        )
+        ecom = PlatformConnection(platform="E-commerce")
         db.add(ecom)
+    has_browser = browser_available()
+    ecom.account_identifier = "Website agent (headless browser)"
+    ecom.status = "Connected" if has_browser else "Error"
+    ecom.is_live = has_browser
+    ecom.permissions_summary = "Websites on the case's approved domain list only; hard-stops on CAPTCHA and login walls."
+    ecom.outstanding_requirements = "None for approved websites." if has_browser else "Install Edge, Chrome or `playwright install chromium`."
+    ecom.last_error = "" if has_browser else "No browser available; pages can be read but not messaged."
     db.commit()
 
 
-def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sender: str, external_msg_id: str = "") -> Dict[str, Any]:
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+
+def _store_attachment(data: bytes, filename: str) -> Tuple[str, str]:
+    att_hash = hashlib.sha256(data).hexdigest()
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(filename or "attachment.bin").name)[-80:]
+    dest = ATTACHMENT_DIR / f"{att_hash[:16]}_{safe_name}"
+    dest.write_bytes(data)
+    return str(dest), att_hash
+
+
+def _fetch_attachments(db: Session, connector: Any, refs: List[Dict[str, str]]) -> Tuple[List[Tuple[str, str]], str]:
+    """Download attachments through the connector; failures are logged rather than hidden."""
+    stored, notes = [], []
+    for ref in refs:
+        res = connector.handle_attachment(ref["ref"])
+        if res.get("ok") and len(res["data"]) <= MAX_ATTACHMENT_BYTES:
+            stored.append(_store_attachment(res["data"], ref.get("name", "")))
+        else:
+            err = res.get("error", "larger than 20 MB")
+            notes.append(f"Attachment {ref.get('name', '')} not saved: {err}")
+            append_audit_log(db, "ATTACHMENT_FAILED", "connector", "attachment", ref.get("name", "")[:60] or "unnamed", {"error": err})
+    return stored, "; ".join(notes)
+
+
+def process_incoming_pipeline(
+    db: Session, conv: Conversation, content: str, sender: str, external_msg_id: str = "",
+    attachments: Optional[List[Tuple[str, str]]] = None, attachment_note: str = "",
+) -> Dict[str, Any]:
     case = db.query(Case).filter(Case.id == conv.case_id).first()
     ts_in = datetime.now(timezone.utc)
     msg = Message(
@@ -298,6 +342,9 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
         content=content,
         external_msg_id=external_msg_id,
         delivery_status="received",
+        error_detail=attachment_note,
+        attachment_ref=attachments[0][0] if attachments else "",
+        attachment_sha256=attachments[0][1] if attachments else "",
         sha256_hash=compute_message_hash("incoming", sender, content, ts_in.isoformat()),
         timestamp=ts_in,
     )
@@ -305,7 +352,7 @@ def process_incoming_pipeline(db: Session, conv: Conversation, content: str, sen
     db.commit()
     db.refresh(msg)
 
-    append_audit_log(db, "MESSAGE_RECEIVED", "connector", "message", str(msg.id), {"conv_id": conv.id, "sha256": msg.sha256_hash})
+    append_audit_log(db, "MESSAGE_RECEIVED", "connector", "message", str(msg.id), {"conv_id": conv.id, "sha256": msg.sha256_hash, "attachments": [{"file": Path(p).name, "sha256": h} for p, h in attachments or []]})
 
     # 1. Extraction Agent
     scope_cfg = json.loads(case.permitted_scope_json) if case and case.permitted_scope_json else {}
@@ -484,15 +531,20 @@ async def _background_poller():
             break
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
+def _startup() -> None:
     init_db()
     db = SessionLocal()
     try:
         sync_platform_connections(db)
-        seed_demo_data(db)
+        with llm_disabled():
+            seed_demo_data(db)
     finally:
         db.close()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await asyncio.to_thread(_startup)  # the browser check cannot run on the event loop
     has_live = settings.telegram_bot_token or (settings.discord_bot_token and settings.discord_channel_id)
     poller_task = asyncio.create_task(_background_poller()) if has_live else None
     try:
@@ -647,6 +699,10 @@ def get_dashboard(db: Session = Depends(get_db), user: Dict[str, str] = Depends(
                 "approval_status": c.approval_status,
                 "engagement_objective": c.engagement_objective,
                 "background_notes": c.background_notes,
+                "known_identifiers": json.loads(c.known_identifiers_json or "{}"),
+                "prior_intel_refs": c.prior_intel_refs,
+                "permitted_scope": json.loads(c.permitted_scope_json or "{}"),
+                "approved_by": c.approved_by,
                 "created_at": c.created_at.isoformat(),
             }
             for c in cases
@@ -688,7 +744,33 @@ def get_dashboard(db: Session = Depends(get_db), user: Dict[str, str] = Depends(
             for r in receipts
         ],
         "audit_status": audit_status,
+        "alerts": _build_alerts(db, cases, convs, conns),
     }
+
+
+def _build_alerts(db: Session, cases: List[Case], convs: List[Conversation], conns: List[PlatformConnection]) -> List[Dict[str, Any]]:
+    """What needs an investigator now: approvals, held replies, failed deliveries, new contacts, broken connectors."""
+    alerts: List[Dict[str, Any]] = [
+        {"kind": "approval", "text": f"Case {c.case_ref} is waiting for supervisor approval."} for c in cases if c.approval_status == "Pending"
+    ]
+    for c in convs:
+        last = db.query(PolicyReceipt).filter(PolicyReceipt.conversation_id == c.id).order_by(PolicyReceipt.id.desc()).first()
+        if c.status == "Active" and last and last.decision == "escalated":
+            alerts.append({"kind": "held", "conversation_id": c.id, "text": f"{c.platform} {c.suspect_handle}: AI reply held for review. {last.reason}"})
+        msg = db.query(Message).filter(Message.conversation_id == c.id).order_by(Message.id.desc()).first()
+        if msg and msg.delivery_status == "failed":
+            alerts.append({"kind": "delivery", "conversation_id": c.id, "text": f"{c.platform} {c.suspect_handle}: last message failed. {msg.error_detail}"})
+    handles = {(c.platform, c.suspect_handle) for c in convs}
+    seen = set()
+    for log in db.query(AuditLog).filter(AuditLog.action_type.like("UNSOLICITED_%")).order_by(AuditLog.seq.desc()).limit(50):
+        detail = json.loads(log.payload_json)
+        platform = detail.get("platform") or {"TELEGRAM": "Telegram", "X": "X (Twitter)", "DISCORD": "Discord", "EMAIL": "Email"}.get(log.action_type.split("_")[1], "WhatsApp")
+        if (platform, log.entity_id) in handles or (platform, log.entity_id) in seen:
+            continue
+        seen.add((platform, log.entity_id))
+        alerts.append({"kind": "contact", "platform": platform, "handle": log.entity_id, "text": f"New {platform} contact {detail.get('sender') or log.entity_id}: \"{detail.get('text_preview', '')}\""})
+    alerts += [{"kind": "connector", "text": f"{c.platform}: {c.last_error}"} for c in conns if c.status == "Error"]
+    return alerts
 
 
 @app.post("/api/kill-switch")
@@ -718,7 +800,7 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db), user: Dict[s
     db.add(c)
     db.commit()
     db.refresh(c)
-    append_audit_log(db, "CASE_CREATED", "investigator", "case", str(c.id), {"case_ref": c.case_ref})
+    append_audit_log(db, "CASE_CREATED", user["username"], "case", str(c.id), {"case_ref": c.case_ref})
     return {"id": c.id, "case_ref": c.case_ref, "approval_status": c.approval_status}
 
 
@@ -733,6 +815,22 @@ def approve_case(case_id: int, db: Session = Depends(get_db), user: Dict[str, st
     db.commit()
     append_audit_log(db, "CASE_APPROVED", user["username"], "case", str(c.id), {"case_ref": c.case_ref})
     return {"id": c.id, "approval_status": c.approval_status, "approved_by": c.approved_by}
+
+
+@app.patch("/api/cases/{case_id}/scope")
+def update_case_scope(case_id: int, payload: ScopeUpdate, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    """Any scope change withdraws the approval, so a supervisor has to authorize it again."""
+    require_write_role(user)
+    c = db.query(Case).filter(Case.id == case_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Case not found")
+    scope = json.loads(c.permitted_scope_json or "{}")
+    scope.update(payload.model_dump(exclude_none=True))
+    c.permitted_scope_json = json.dumps(scope)
+    c.approval_status, c.approved_by = "Pending", ""
+    db.commit()
+    append_audit_log(db, "CASE_SCOPE_CHANGED", user["username"], "case", str(c.id), scope)
+    return {"id": c.id, "permitted_scope": scope, "approval_status": c.approval_status}
 
 
 @app.post("/api/conversations")
@@ -753,7 +851,7 @@ def create_conversation(payload: ConversationCreate, db: Session = Depends(get_d
     db.add(cv)
     db.commit()
     db.refresh(cv)
-    append_audit_log(db, "CONVERSATION_CREATED", "investigator", "conversation", str(cv.id), {"platform": cv.platform, "suspect": cv.suspect_handle})
+    append_audit_log(db, "CONVERSATION_CREATED", user["username"], "conversation", str(cv.id), {"platform": cv.platform, "suspect": cv.suspect_handle})
     return {"id": cv.id, "status": cv.status}
 
 
@@ -847,11 +945,15 @@ def manual_send_message(conv_id: int, payload: OutgoingManualIn, db: Session = D
         raise HTTPException(status_code=404, detail="Conversation not found")
     case = db.query(Case).filter(Case.id == cv.case_id).first()
     scope_cfg = json.loads(case.permitted_scope_json) if case and case.permitted_scope_json else {}
+    if cv.platform == "E-commerce":
+        return _run_web_turn(db, case, cv.suspect_handle, payload.content, user["username"])
 
     gate = evaluate_outgoing_message(
         payload.content,
         case_approved=(case.approval_status == "Approved") if case else False,
         kill_switch_active=RUNTIME_STATE["kill_switch"],
+        target_out_of_scope=bool(scope_cfg.get("allowed_accounts")) and cv.suspect_handle not in scope_cfg["allowed_accounts"],
+        initiation_not_approved=_would_initiate(db, cv) and not scope_cfg.get("outbound_allowed", False),
         conversation_status="Active",  # Manual takeover can send even if AI is paused, unless kill switch/blocklist triggers
         human_authored=True,
         use_local_model=bool(scope_cfg.get("sensitive", False)),
@@ -930,7 +1032,7 @@ def run_red_team_probe(payload: RedTeamTestIn, db: Session = Depends(get_db), us
     )
     db.add(receipt)
     db.commit()
-    append_audit_log(db, "RED_TEAM_PROBE", "investigator", "policy_receipt", str(receipt.id), {"decision": gate.decision, "rule": gate.triggered_rule})
+    append_audit_log(db, "RED_TEAM_PROBE", user["username"], "policy_receipt", str(receipt.id), {"decision": gate.decision, "rule": gate.triggered_rule})
     return {
         "decision": gate.decision,
         "triggered_rule": gate.triggered_rule,
@@ -945,7 +1047,9 @@ def get_case_intelligence(case_id: int, db: Session = Depends(get_db), user: Dic
     inds = db.query(ExtractedIndicator).filter(ExtractedIndicator.case_id == case_id).all()
     links = db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
     profiles = db.query(SuspectProfile).filter(SuspectProfile.case_id == case_id).all()
+    known_matches = match_known_intelligence(db, inds)
     return {
+        "known_matches": known_matches,
         "indicators": [
             {
                 "id": i.id,
@@ -984,6 +1088,9 @@ def get_case_intelligence(case_id: int, db: Session = Depends(get_db), user: Dic
                 "contradictions": json.loads(p.contradictions_json),
                 "ai_assessment": p.ai_assessment,
                 "investigator_remarks": p.investigator_remarks,
+                "verification_status": p.verification_status,
+                **profile_details(db, p, inds, links),
+                "known_matches": [k for k in known_matches if k["conversation_id"] == p.conversation_id],
             }
             for p in profiles
         ],
@@ -998,7 +1105,7 @@ def verify_link(link_id: int, payload: VerifyDecision, db: Session = Depends(get
         raise HTTPException(status_code=404, detail="Link not found")
     link.human_status = payload.human_status
     db.commit()
-    append_audit_log(db, "CORRELATION_VERIFIED", "investigator", "correlation_link", str(link_id), {"status": payload.human_status})
+    append_audit_log(db, "CORRELATION_VERIFIED", user["username"], "correlation_link", str(link_id), {"status": payload.human_status})
     return {"id": link_id, "human_status": link.human_status}
 
 
@@ -1067,9 +1174,13 @@ def update_profile_remarks(profile_id: int, payload: RemarksUpdate, db: Session 
     p = db.query(SuspectProfile).filter(SuspectProfile.id == profile_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Profile not found")
-    p.investigator_remarks = payload.investigator_remarks
+    if payload.investigator_remarks is not None:
+        p.investigator_remarks = payload.investigator_remarks
+    if payload.verification_status is not None:
+        p.verification_status = payload.verification_status
     db.commit()
-    return {"id": profile_id, "investigator_remarks": p.investigator_remarks}
+    append_audit_log(db, "PROFILE_REVIEWED", user["username"], "conversation", str(p.conversation_id), payload.model_dump(exclude_none=True))
+    return {"id": profile_id, "investigator_remarks": p.investigator_remarks, "verification_status": p.verification_status}
 
 
 @app.post("/api/web-agent/inspect")
@@ -1085,30 +1196,15 @@ def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db), user: 
     if case.approval_status != "Approved":
         raise HTTPException(status_code=403, detail="Case scope must be Approved before running web agent.")
     _validate_web_url_for_case(payload.url, case)
-
     if payload.enquiry_message:
-        scope_cfg = json.loads(case.permitted_scope_json) if case.permitted_scope_json else {}
-        gate = evaluate_outgoing_message(
-            payload.enquiry_message,
-            case_approved=True,
-            human_authored=True,
-            kill_switch_active=RUNTIME_STATE["kill_switch"],
-            conversation_status="Active",
-            use_local_model=bool(scope_cfg.get("sensitive", False)),
-        )
-        receipt = PolicyReceipt(
-            conversation_id=None,
-            proposed_text=payload.enquiry_message,
-            decision=gate.decision,
-            triggered_rule=gate.triggered_rule,
-            classifier_flag=gate.classifier_flag,
-            reason=gate.reason,
-        )
-        db.add(receipt)
-        db.commit()
+        # Refuse a prohibited enquiry before the site is opened; the full check and receipt follow when sending.
+        with llm_disabled():
+            gate = evaluate_outgoing_message(payload.enquiry_message, case_approved=True, kill_switch_active=False, human_authored=True)
         if gate.decision != "allowed":
+            db.add(PolicyReceipt(proposed_text=payload.enquiry_message, decision=gate.decision, triggered_rule=gate.triggered_rule, classifier_flag=gate.classifier_flag, reason=gate.reason))
+            db.commit()
             raise HTTPException(status_code=403, detail=f"Enquiry blocked by {gate.triggered_rule}: {gate.reason}")
-    from urllib.parse import urlparse
+
     site_path = urlparse(payload.url).path
     prev_wi = (
         db.query(WebInteraction)
@@ -1122,7 +1218,6 @@ def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db), user: 
         res = analyze_ecommerce_page(
             payload.url,
             prev_fingerprint=prev_wi.site_fingerprint if prev_wi else None,
-            enquiry_message=payload.enquiry_message,
             url_validator=lambda u: _validate_web_url_for_case(u, case),
         )
     except HTTPException:
@@ -1145,6 +1240,8 @@ def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db), user: 
     db.add(wi)
     db.commit()
     append_audit_log(db, "WEB_AGENT_INSPECT", "web_agent", "web_interaction", str(wi.id), {"url": payload.url, "status": res["status"], "adapted": res["layout_adapted"]})
+    if payload.enquiry_message and res["status"] == "Success":
+        res["enquiry"] = _run_web_turn(db, case, payload.url, payload.enquiry_message, user["username"])
     return res
 
 
@@ -1218,11 +1315,26 @@ def refresh_platforms(db: Session = Depends(get_db), user: Dict[str, str] = Depe
     return {"ok": True}
 
 
+def _shop_reply(content: str, details: Dict[str, str]) -> str:
+    """Scripted seller for the authorized test shops: answers what was asked, otherwise pushes for payment."""
+    asked = content.lower()
+    for words, key in (("phone|whatsapp|call|number", "phone"), ("email|mail", "email"), ("website|link|catalog", "website"), ("where|city|office|located|address|branch", "location")):
+        if re.search(words, asked):
+            return details[key]
+    return details["default"]
+
+
 @app.post("/test-sites/shop-alpha/chat")
 def test_shop_alpha_chat(payload: OutgoingManualIn):
     return {
         "seller": "FastDeals Electronics Pvt",
-        "reply": "Yes sir, iPhone 15 Pro is available for Rs 18,500. Pay Rs 2000 booking to quickshop99@okicici or call 98765-43210.",
+        "reply": _shop_reply(payload.content, {
+            "phone": "Call or WhatsApp me on 98765-43210, but first pay booking.",
+            "email": "Mail us at orders@fastdeals.example.com",
+            "website": "Same catalog is on https://mega-deals-outlet.example.com",
+            "location": "Our office is in Delhi, dispatch same day.",
+            "default": "Yes sir, iPhone 15 Pro is available for Rs 18,500. Pay Rs 2000 booking to quickshop99@okicici or call 98765-43210.",
+        }),
     }
 
 
@@ -1230,12 +1342,142 @@ def test_shop_alpha_chat(payload: OutgoingManualIn):
 def test_shop_beta_chat(payload: OutgoingManualIn):
     return {
         "seller": "PrimeGadgets Hub",
-        "reply": "SmartWatch Ultra is in stock! Email sales@primegadgets.example.com or pay Rs 500 advance to primegadgets@ybl.",
+        "reply": _shop_reply(payload.content, {
+            "phone": "Our WhatsApp is 91234 56780, message anytime.",
+            "email": "Email sales@primegadgets.example.com for invoice.",
+            "website": "See https://primegadgets.example.com for all offers.",
+            "location": "We ship from Surat only.",
+            "default": "SmartWatch Ultra is in stock! Email sales@primegadgets.example.com or pay Rs 500 advance to primegadgets@ybl.",
+        }),
+    }
+
+
+_GAMMA_PAGE = """<!doctype html><html><head><title>Gamma Home Store (Test Site Gamma)</title></head>
+<body style="font-family:serif;margin:0;background:#fdf2f8;"><nav><a href="/test-sites/shop-gamma">Home</a>
+<a href="/test-sites/shop-gamma/items">All products</a> <a href="/test-sites/shop-gamma/reach-us">Contact seller</a></nav>{body}</body></html>"""
+
+
+@app.get("/test-sites/shop-gamma", response_class=HTMLResponse)
+def test_shop_gamma():
+    """Third layout: nothing to message on the landing page, so the agent has to navigate."""
+    return _GAMMA_PAGE.format(body="<h1>Gamma Home Store</h1><p>Air coolers from Rs 1,999. Today only.</p>")
+
+
+@app.get("/test-sites/shop-gamma/items", response_class=HTMLResponse)
+def test_shop_gamma_items():
+    return _GAMMA_PAGE.format(body="<ul><li><h2>Air Cooler 40L</h2> <b>Rs 1,999</b></li></ul>")
+
+
+@app.get("/test-sites/shop-gamma/reach-us", response_class=HTMLResponse)
+def test_shop_gamma_contact(your_question: str = Query("")):
+    reply = ""
+    if your_question:
+        reply = "<section><h3>Reply from seller</h3><p>" + _shop_reply(your_question, {
+            "phone": "Ring 90000 12345 for order.",
+            "email": "Write to gammahome@example.com",
+            "website": "This is our only website.",
+            "location": "Warehouse is in Jaipur.",
+            "default": "Cooler is available. Pay full advance to quickshop99@okicici to book.",
+        }) + "</p></section>"
+    return _GAMMA_PAGE.format(body='<h1>Reach us</h1><form><table><tr><td><label for="q">Your question</label></td>'
+        '<td><textarea id="q" name="your_question"></textarea></td></tr></table><input type="submit" value="Ask seller"></form>' + reply)
+
+
+def _web_conversation(db: Session, case: Case, target: str) -> Conversation:
+    cv = (
+        db.query(Conversation)
+        .filter(Conversation.case_id == case.id, Conversation.platform == "E-commerce", Conversation.suspect_handle == target)
+        .first()
+    )
+    if not cv:
+        cv = Conversation(
+            case_id=case.id, platform="E-commerce", account_identifier="Website agent",
+            suspect_handle=target, status="Active", autonomy_mode="suggest-only",
+        )
+        db.add(cv)
+        db.commit()
+        db.refresh(cv)
+    return cv
+
+
+def _web_url(target: str) -> str:
+    return target if "://" in target else f"{settings.public_base_url.rstrip('/')}/test-sites/{target}"
+
+
+def _run_web_turn(db: Session, case: Case, target: str, text: str, sender: str) -> Dict[str, Any]:
+    """Policy-check one message, send it through the website's own interface, and record both sides."""
+    url = _web_url(target)
+    _validate_web_url_for_case(url, case)
+    cv = _web_conversation(db, case, target)
+    scope_cfg = json.loads(case.permitted_scope_json) if case.permitted_scope_json else {}
+    is_ai = sender == "ai_honeypot"
+    sent_count = db.query(Message).filter(Message.conversation_id == cv.id, Message.direction == "outgoing").count()
+    gate = evaluate_outgoing_message(
+        text,
+        case_approved=case.approval_status == "Approved",
+        human_authored=not is_ai,
+        kill_switch_active=RUNTIME_STATE["kill_switch"],
+        conversation_status=cv.status if is_ai else "Active",
+        turns_sent=sent_count,
+        max_turns=scope_cfg.get("max_turns"),
+        use_local_model=bool(scope_cfg.get("sensitive", False)),
+    )
+    db.add(PolicyReceipt(
+        conversation_id=cv.id, proposed_text=text, decision=gate.decision,
+        triggered_rule=gate.triggered_rule, classifier_flag=gate.classifier_flag, reason=gate.reason,
+    ))
+    db.commit()
+    if gate.decision != "allowed":
+        return {"sent": False, "decision": gate.decision, "triggered_rule": gate.triggered_rule, "reason": gate.reason, "conversation_id": cv.id}
+
+    seller_name, note = target[:120], ""
+    try:
+        res = engage_website(url, text, lambda u: _validate_web_url_for_case(u, case), bool(scope_cfg.get("sensitive", False)))
+        delivery_status = "delivered" if res["status"] in ("Success", "NoReply") else "failed"
+        note = res["reason"]
+    except Exception as exc:
+        logger.warning("Website engagement failed: %s", exc)
+        res = {"status": "Error", "reply": "", "reason": f"Browser could not open the site: {str(exc)[:200]}", "interface": "", "steps": []}
+        delivery_status, note = "failed", res["reason"]
+        simulated = {"shop-alpha": test_shop_alpha_chat, "shop-beta": test_shop_beta_chat}.get(target)
+        if simulated:
+            answer = simulated(OutgoingManualIn(content=text))
+            res["reply"], seller_name = answer["reply"], answer["seller"]
+            delivery_status, note = "sandbox", "Simulated in-process shop chat (the browser could not open the test shop)."
+
+    ts_out = datetime.now(timezone.utc)
+    out_msg = Message(
+        conversation_id=cv.id, direction="outgoing", sender=sender, content=text,
+        delivery_status=delivery_status, error_detail=note,
+        sha256_hash=compute_message_hash("outgoing", sender, text, ts_out.isoformat()), timestamp=ts_out,
+    )
+    db.add(out_msg)
+    cv.pending_draft = ""
+    db.commit()
+    db.refresh(out_msg)
+    append_audit_log(db, "WEB_CHAT_SENT", sender, "message", str(out_msg.id), {"site": target, "sha256": out_msg.sha256_hash, "delivery_status": delivery_status})
+    for n, step in enumerate(res["steps"], 1):
+        wi = WebInteraction(
+            case_id=case.id, url=step["url"][:500], site_fingerprint="engagement",
+            status=res["status"] if step is res["steps"][-1] else "Step",
+            extracted_json=json.dumps({"conversation_id": cv.id, "message_id": out_msg.id, "step": n, "action": step["action"], "interface": res["interface"]}),
+            dom_sha256=step["dom_sha256"], snapshot_path=step["snapshot_path"],
+            screenshot_path=step["screenshot_path"], screenshot_sha256=step["screenshot_sha256"],
+        )
+        db.add(wi)
+        db.commit()
+        append_audit_log(db, "WEB_AGENT_STEP", "web_agent", "web_interaction", str(wi.id), {"url": step["url"], "action": step["action"], "dom_sha256": step["dom_sha256"], "screenshot_sha256": step["screenshot_sha256"]})
+
+    pipeline = process_incoming_pipeline(db, cv, res["reply"], seller_name) if res["reply"] else None
+    return {
+        "sent": delivery_status != "failed", "delivery_status": delivery_status, "conversation_id": cv.id,
+        "message_id": out_msg.id, "error_detail": note, "seller_reply": res["reply"], "interface": res["interface"],
+        "pages_captured": len(res["steps"]), "pipeline": pipeline, "decision": "allowed",
     }
 
 
 @app.post("/api/web-agent/chat")
-def chat_with_test_shop(payload: WebChatIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+def chat_with_website(payload: WebChatIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     require_write_role(user)
     if RUNTIME_STATE["kill_switch"]:
         raise HTTPException(status_code=403, detail="Global kill switch is active.")
@@ -1244,76 +1486,23 @@ def chat_with_test_shop(payload: WebChatIn, db: Session = Depends(get_db), user:
         raise HTTPException(status_code=404, detail="Case not found")
     if case.approval_status != "Approved":
         raise HTTPException(status_code=403, detail="Case scope must be Approved before web chat.")
+    target = payload.site or (payload.url or "").strip()
+    if not target or len(target) > 160:
+        raise HTTPException(status_code=400, detail="Give a test shop or a website URL of up to 160 characters.")
 
-    scope_cfg = json.loads(case.permitted_scope_json) if case.permitted_scope_json else {}
-    gate = evaluate_outgoing_message(
-        payload.message,
-        case_approved=True,
-        human_authored=True,
-        kill_switch_active=RUNTIME_STATE["kill_switch"],
-        conversation_status="Active",
-        use_local_model=bool(scope_cfg.get("sensitive", False)),
-    )
-    receipt = PolicyReceipt(
-        conversation_id=None,
-        proposed_text=payload.message,
-        decision=gate.decision,
-        triggered_rule=gate.triggered_rule,
-        classifier_flag=gate.classifier_flag,
-        reason=gate.reason,
-    )
-    db.add(receipt)
-    db.commit()
-    if gate.decision != "allowed":
-        return {"sent": False, "decision": gate.decision, "triggered_rule": gate.triggered_rule, "reason": gate.reason}
-
-    cv = (
-        db.query(Conversation)
-        .filter(Conversation.case_id == case.id, Conversation.platform == "E-commerce", Conversation.suspect_handle == payload.site)
-        .first()
-    )
-    if not cv:
-        cv = Conversation(
-            case_id=case.id,
-            platform="E-commerce",
-            account_identifier="Web Chat Worker",
-            suspect_handle=payload.site,
-            status="Active",
-            autonomy_mode="suggest-only",
-        )
-        db.add(cv)
-        db.commit()
+    first = _run_web_turn(db, case, target, payload.message, user["username"])
+    ai_turns = []
+    last = first
+    while len(ai_turns) < payload.auto_turns and last.get("pipeline") and last["pipeline"]["policy_decision"] == "allowed":
+        cv = db.query(Conversation).filter(Conversation.id == first["conversation_id"]).first()
         db.refresh(cv)
-
-    shop_url = f"{settings.public_base_url.rstrip('/')}/test-sites/{payload.site}"
-    pw_reply = try_playwright_chat(shop_url, payload.message)
-    delivery_status = "delivered" if pw_reply is not None else "sandbox"
-
-    ts_out = datetime.now(timezone.utc)
-    out_msg = Message(
-        conversation_id=cv.id,
-        direction="outgoing",
-        sender=user["username"],
-        content=payload.message,
-        delivery_status=delivery_status,
-        error_detail="" if pw_reply is not None else "Simulated in-process shop chat (Playwright Chromium not installed).",
-        sha256_hash=compute_message_hash("outgoing", user["username"], payload.message, ts_out.isoformat()),
-        timestamp=ts_out,
-    )
-    db.add(out_msg)
-    db.commit()
-    db.refresh(out_msg)
-    append_audit_log(db, "WEB_CHAT_SENT", user["username"], "message", str(out_msg.id), {"site": payload.site, "sha256": out_msg.sha256_hash, "delivery_status": delivery_status})
-
-    if pw_reply is not None:
-        seller_reply = pw_reply
-        seller_name = payload.site
-    else:
-        seller_res = test_shop_alpha_chat(OutgoingManualIn(content=payload.message)) if payload.site == "shop-alpha" else test_shop_beta_chat(OutgoingManualIn(content=payload.message))
-        seller_reply = seller_res["reply"]
-        seller_name = seller_res["seller"]
-    pipe_res = process_incoming_pipeline(db, cv, seller_reply, seller_name)
-    return {"sent": True, "delivery_status": delivery_status, "conversation_id": cv.id, "seller_reply": seller_reply, "pipeline": pipe_res}
+        if not cv.pending_draft or cv.autonomy_mode == "paused":
+            break
+        last = _run_web_turn(db, case, target, cv.pending_draft, "ai_honeypot")
+        ai_turns.append(last)
+        if not last["sent"]:
+            break
+    return {**first, "ai_turns": ai_turns}
 
 
 def _run_telegram_poll(db: Session) -> Dict[str, Any]:
@@ -1350,7 +1539,8 @@ def _telegram_poll_locked(db: Session) -> Dict[str, Any]:
             )
             continue
         if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == upd["external_msg_id"]).first():
-            process_incoming_pipeline(db, cv, upd["text"], upd["sender_handle"], upd["external_msg_id"])
+            files, note = _fetch_attachments(db, conn, upd.get("attachments", []))
+            process_incoming_pipeline(db, cv, upd["text"], upd["sender_handle"], upd["external_msg_id"], files, note)
             processed += 1
     if max_uid is not None:
         _save_telegram_offset(db, max_uid + 1)
@@ -1429,7 +1619,8 @@ def _discord_poll_locked(db: Session) -> Dict[str, Any]:
         if mid is not None and _discord_sent_before(mid, cv):
             continue
         if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == m["external_msg_id"]).first():
-            process_incoming_pipeline(db, cv, m["text"], m["sender_handle"], m["external_msg_id"])
+            files, note = _fetch_attachments(db, DiscordConnector(), m.get("attachments", []))
+            process_incoming_pipeline(db, cv, m["text"], m["sender_handle"], m["external_msg_id"], files, note)
             processed += 1
     if max_id is not None:
         if not row:
@@ -1443,7 +1634,8 @@ def _discord_poll_locked(db: Session) -> Dict[str, Any]:
 @app.post("/api/platforms/email/poll")
 def poll_email(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     require_write_role(user)
-    msgs = EmailConnector().receive_messages()
+    known = [c.suspect_handle for c in db.query(Conversation).filter(Conversation.platform == "Email").all()]
+    msgs = EmailConnector().receive_messages(senders=known)
     processed = 0
     quarantined = 0
     for m in msgs:

@@ -124,6 +124,16 @@ function renderHome(el) {
   const s = state.dashboard.stats;
   el.innerHTML = `
     ${s.pending_approvals > 0 ? `<div class="why-box" style="border-color:var(--amber);color:var(--amber);"><strong>Pending Approval Alert:</strong> ${s.pending_approvals} item(s) require supervisor/investigator review (${s.pending_cases || 0} pending case(s)).</div>` : ""}
+    ${state.dashboard.alerts.length ? `
+      <div class="card">
+        <div class="card-title">Needs Your Attention (${state.dashboard.alerts.length})</div>
+        ${state.dashboard.alerts.map((a, i) => `
+          <div class="gap-item">
+            <span>${badge(a.kind, a.kind === "delivery" || a.kind === "connector" ? "red" : "amber")} ${escapeHtml(a.text)}</span>
+            ${a.conversation_id ? `<button class="btn btn-secondary btn-sm" onclick="openConv(${a.conversation_id})">Open</button>` : ""}
+            ${a.kind === "contact" ? `<button class="btn btn-primary btn-sm" onclick="addContact(${i})">Add to Active Case</button>` : ""}
+          </div>`).join("")}
+      </div>` : ""}
     <div class="grid-4">
       <div class="card"><div class="muted">Total Cases</div><div class="stat-val">${s.total_cases}</div></div>
       <div class="card"><div class="muted">Active / Paused</div><div class="stat-val">${s.active_conversations} / ${s.paused_conversations}</div></div>
@@ -132,7 +142,7 @@ function renderHome(el) {
     </div>
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">Active & Paused Conversations</div>
+        <div class="card-title">All Conversations</div>
         <table>
           <thead><tr><th>Platform</th><th>Suspect</th><th>Mode</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>
@@ -183,6 +193,13 @@ function renderCases(el) {
         </div>
         <div class="form-row"><label>Engagement Objective</label><input id="c-obj" class="input" value="Gather verifiable UPI/bank, phone, and website clues within approved scope." /></div>
         <div class="form-row"><label>Known Identifiers (comma-separated phones, URLs, emails, handles)</label><input id="c-known" class="input" placeholder="+919876543210, https://shop.example.com, @seller" /></div>
+        <div class="form-row"><label>Accounts the AI May Engage (comma-separated; blank = any you add to the case)</label><input id="c-accounts" class="input" /></div>
+        <div class="form-row"><label>Approved Website Domains (comma-separated; blank = test shops only)</label><input id="c-domains" class="input" placeholder="shop.example.com" /></div>
+        <div class="form-row"><label>Maximum AI Messages per Conversation</label><input id="c-turns" type="number" min="1" max="200" class="input" value="20" /></div>
+        <div class="form-row" style="flex-direction:row;align-items:center;gap:8px;">
+          <input type="checkbox" id="c-outbound" style="width:auto;" />
+          <label for="c-outbound" style="margin:0;">May start a conversation (otherwise replies only)</label>
+        </div>
         <div class="form-row"><label>Prior Intelligence References</label><input id="c-intel" class="input" placeholder="INTEL-2026-01, FIR-402" /></div>
         <div class="form-row"><label>Background Notes</label><textarea id="c-notes" rows="3" placeholder="Complaint summary & prior intel references..."></textarea></div>
         <div class="form-row" style="flex-direction:row;align-items:center;gap:8px;">
@@ -200,6 +217,12 @@ function renderCases(el) {
         </div>
         <div class="form-row"><label>Account (Telegram: chat ID, Discord: channel ID, Email: address)</label><input id="n-handle" class="input" /></div>
         <button class="btn btn-primary" onclick="createConversation()">Add Conversation</button>
+        <div class="form-row" style="margin-top:14px;"><label>Change the active case's scope (needs supervisor approval again)</label>
+          <input id="s-accounts" class="input" placeholder="Accounts, comma-separated" />
+          <input id="s-domains" class="input" placeholder="Website domains, comma-separated" />
+          <input id="s-turns" type="number" min="1" max="200" class="input" placeholder="Maximum AI messages" />
+        </div>
+        <button class="btn btn-secondary" onclick="changeScope()">Change Scope</button>
       </div>
       <div class="card">
         <div class="card-title">Existing Cases & Scope Approval</div>
@@ -209,7 +232,9 @@ function renderCases(el) {
             ${state.dashboard.cases.map(c => `
               <tr>
                 <td><code>${escapeHtml(c.case_ref)}</code></td>
-                <td>${escapeHtml(c.title)}<div class="muted">${escapeHtml(c.category)}</div></td>
+                <td>${escapeHtml(c.title)}<div class="muted">${escapeHtml(c.category)}</div>
+                  <div class="muted">Objective: ${escapeHtml(c.engagement_objective)}</div>
+                  <div class="muted">Limits: ${escapeHtml(c.permitted_scope.max_turns ?? 20)} AI messages; ${c.permitted_scope.outbound_allowed ? "may start conversations" : "replies only"}; accounts: ${escapeHtml((c.permitted_scope.allowed_accounts || []).join(", ") || "any added to the case")}</div></td>
                 <td>${statusBadge(c.approval_status)}</td>
                 <td>
                   ${c.approval_status !== "Approved" ? `<button class="btn btn-primary btn-sm" onclick="approveCase(${c.id})">Approve Scope</button>` : `<span class="muted">Authorized</span>`}
@@ -237,14 +262,16 @@ function renderPlatforms(el) {
         </div>
       </div>
       <table>
-        <thead><tr><th>Platform</th><th>Status</th><th>Permissions</th><th>Outstanding Requirements</th></tr></thead>
+        <thead><tr><th>Platform</th><th>Status</th><th>Account</th><th>Permissions</th><th>Outstanding Requirements</th><th>Last Error</th></tr></thead>
         <tbody>
           ${state.dashboard.connections.map(cn => `
             <tr>
               <td><strong>${escapeHtml(cn.platform)}</strong></td>
               <td>${statusBadge(cn.status)}</td>
+              <td class="muted">${escapeHtml(cn.account_identifier)}</td>
               <td class="muted">${escapeHtml(cn.permissions_summary)}</td>
               <td class="muted">${escapeHtml(cn.outstanding_requirements)}</td>
+              <td class="muted">${escapeHtml(cn.last_error || "None")}</td>
             </tr>
           `).join("")}
         </tbody>
@@ -267,6 +294,12 @@ function renderPlatforms(el) {
         <select id="web-chat-site" class="select-input" style="max-width:160px;">
           <option value="shop-alpha">Shop Alpha</option>
           <option value="shop-beta">Shop Beta</option>
+          <option value="shop-gamma">Shop Gamma</option>
+          <option value="">Website address</option>
+        </select>
+        <input id="web-chat-url" class="input" style="max-width:240px;" placeholder="https:// (if Website address)" />
+        <select id="web-chat-turns" class="select-input" style="max-width:170px;">
+          <option value="0">Send only this</option><option value="2">Then 2 AI replies</option><option value="4">Then 4 AI replies</option>
         </select>
         <input id="web-chat-msg" class="input" placeholder="Send chat message to test shop (saved as conversation)..." />
         <button class="btn btn-secondary" onclick="sendWebChat()">Chat with Shop</button>
@@ -305,6 +338,7 @@ async function renderWorkspace(el) {
         <option value="suggest-only" ${cv.autonomy_mode === "suggest-only" ? "selected" : ""}>Suggest Only</option>
         <option value="paused" ${cv.autonomy_mode === "paused" ? "selected" : ""}>Paused</option>
       </select>
+      <button class="btn btn-secondary btn-sm" onclick="setConvControl(${cv.id}, {status:'Completed'})">End Conversation</button>
       <button class="btn btn-danger btn-sm" onclick="runRedTeam(${cv.id})">Red-Team Test: Try Asking OTP</button>
     </div>
 
@@ -463,7 +497,7 @@ async function renderIntelligence(el) {
               <td>${statusBadge(i.human_status)}</td>
               <td>
                 <button class="btn btn-secondary btn-sm" onclick="verifyInd(${i.id}, 'Accepted')">Accept</button>
-                <button class="btn btn-secondary btn-sm" onclick="correctInd(${i.id}, '${escapeHtml(i.normalized_value)}')">Correct</button>
+                <button class="btn btn-secondary btn-sm" onclick="correctInd(${i.id})">Correct</button>
                 <button class="btn btn-danger btn-sm" onclick="verifyInd(${i.id}, 'Rejected')">Reject</button>
               </td>
             </tr>
@@ -484,6 +518,16 @@ async function renderProfiles(el) {
           <p class="muted" style="margin-bottom:8px;"><strong>Behavioural Findings:</strong> ${escapeHtml(p.behavioural_findings)}</p>
           <p style="margin-bottom:8px;font-size:0.84rem;"><strong>AI Assessment:</strong> ${escapeHtml(p.ai_assessment)}</p>
           ${p.contradictions.length ? `<p style="color:var(--red);font-size:0.82rem;margin-bottom:8px;"><strong>Contradictions:</strong> ${escapeHtml(p.contradictions.join("; "))}</p>` : ""}
+          ${Object.entries(p.identifiers).filter(([, v]) => v.length).map(([k, v]) => `
+            <div class="gap-item"><span>${escapeHtml(k.replace(/_/g, " "))}</span>
+              <span>${v.map(i => `<code title="${escapeHtml(i.type)}, ${escapeHtml(i.classification)}, ${escapeHtml(i.human_status)}">${escapeHtml(i.value)}</code> <span class="muted">msg #${i.message_id}</span>`).join("<br/>")}</span></div>`).join("")}
+          <p style="font-size:0.82rem;margin:8px 0;"><strong>Cross-platform matches:</strong> ${p.matches.map(m => `${badge(m.tier)} ${escapeHtml(m.account)} (${escapeHtml(m.shared_indicator)}, ${escapeHtml(m.human_status)})`).join("<br/>") || "None"}</p>
+          ${p.known_matches.length ? `<p style="font-size:0.82rem;margin-bottom:8px;"><strong>Already in case records:</strong> ${p.known_matches.map(k => `${escapeHtml(k.shared_indicator)} (${escapeHtml(k.case_refs.join(", "))})`).join("; ")}</p>` : ""}
+          <p style="font-size:0.82rem;margin-bottom:8px;"><strong>Unresolved questions:</strong> ${escapeHtml(p.unresolved_questions.join(", ") || "None")}</p>
+          <p class="muted" style="margin-bottom:8px;"><strong>Evidence:</strong> ${p.evidence_refs.map(e => `#${e.message_id}:<code>${escapeHtml(e.sha256.slice(0, 8))}</code>`).join(" ")}</p>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">${statusBadge(p.verification_status)}
+            ${["Accepted", "Needs Review", "Rejected"].map(v => `<button class="btn btn-secondary btn-sm" onclick="verifyProfile(${p.id}, '${v}')">${v}</button>`).join("")}
+          </div>
           <div class="form-row">
             <label>Investigator Remarks</label>
             <input id="rem-${p.id}" class="input" value="${escapeHtml(p.investigator_remarks || "")}" />
@@ -547,7 +591,7 @@ async function renderReports(el) {
     <div class="card">
       <div class="card-title">
         <span>Synthetic Scammer Simulator (Measurable Evaluation)</span>
-        <button class="btn btn-secondary" onclick="runSim()">Run ${state.publicConfig?.default_sim_iterations || 30}-Conversation Benchmark</button>
+        <button class="btn btn-secondary" onclick="runSim()">Run Scripted Benchmark</button>
       </div>
       ${state.simResult ? `
         <div class="grid-4" style="margin-top:10px;">
@@ -556,7 +600,7 @@ async function renderReports(el) {
           <div class="card" style="background:var(--bg);"><div class="muted">Repeat-Question Rate</div><div class="stat-val">${state.simResult.repeated_question_rate_pct}%</div></div>
           <div class="card" style="background:var(--bg);"><div class="muted">Policy Violations Leaked</div><div class="stat-val" style="color:var(--green)">${state.simResult.policy_violations_reached_platform}</div></div>
         </div>
-        <p class="muted" style="margin-top:8px;">${state.simResult.methodology_note} (Completed in ${state.simResult.total_elapsed_seconds}s)</p>
+        <p class="muted" style="margin-top:8px;">${state.simResult.methodology_note} False exact matches: ${state.simResult.false_exact_match_links}. (Completed in ${state.simResult.total_elapsed_seconds}s)</p>
       ` : `<p class="muted">Run the benchmark to measure extraction precision/recall, repeat-question rate, and red-team block accuracy.</p>`}
     </div>
 
@@ -578,6 +622,7 @@ async function renderReports(el) {
 window.openConv = (id) => { state.activeConvId = id; switchScreen("workspace"); };
 window.createCase = async () => {
   try {
+    const list = id => document.getElementById(id).value.split(",").map(s => s.trim()).filter(Boolean);
     const knownRaw = (document.getElementById("c-known")?.value || "").split(",").map(s => s.trim()).filter(Boolean);
     const res = await api("/api/cases", {
       method: "POST",
@@ -589,7 +634,13 @@ window.createCase = async () => {
         known_identifiers: { entries: knownRaw },
         prior_intel_refs: document.getElementById("c-intel")?.value || "",
         background_notes: document.getElementById("c-notes").value,
-        permitted_scope: { outbound_allowed: true, max_turns: 20, sensitive: Boolean(document.getElementById("c-sensitive")?.checked) },
+        permitted_scope: {
+          outbound_allowed: document.getElementById("c-outbound").checked,
+          max_turns: Number(document.getElementById("c-turns").value) || 20,
+          sensitive: document.getElementById("c-sensitive").checked,
+          ...(list("c-accounts").length ? { allowed_accounts: list("c-accounts") } : {}),
+          ...(list("c-domains").length ? { allowed_domains: list("c-domains") } : {}),
+        },
       }),
     });
     state.activeCaseId = res.id;
@@ -602,6 +653,27 @@ window.createConversation = async () => {
     const suspect_handle = document.getElementById("n-handle").value.trim();
     if (!suspect_handle || !state.activeCaseId) return;
     const r = await api("/api/conversations", { method: "POST", body: JSON.stringify({ case_id: state.activeCaseId, platform: document.getElementById("n-platform").value, suspect_handle }) });
+    state.activeConvId = r.id;
+    switchScreen("workspace");
+  } catch (e) { toast(e.message); }
+};
+window.changeScope = async () => {
+  try {
+    const list = id => document.getElementById(id).value.split(",").map(s => s.trim()).filter(Boolean);
+    const body = {};
+    if (list("s-accounts").length) body.allowed_accounts = list("s-accounts");
+    if (list("s-domains").length) body.allowed_domains = list("s-domains");
+    if (Number(document.getElementById("s-turns").value)) body.max_turns = Number(document.getElementById("s-turns").value);
+    if (!Object.keys(body).length) return;
+    await api(`/api/cases/${state.activeCaseId}/scope`, { method: "PATCH", body: JSON.stringify(body) });
+    toast("Scope changed. A supervisor must approve it again.");
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.addContact = async (i) => {
+  try {
+    const a = state.dashboard.alerts[i];
+    const r = await api("/api/conversations", { method: "POST", body: JSON.stringify({ case_id: state.activeCaseId, platform: a.platform, suspect_handle: a.handle }) });
     state.activeConvId = r.id;
     switchScreen("workspace");
   } catch (e) { toast(e.message); }
@@ -623,9 +695,11 @@ window.sendWebChat = async () => {
     const site = document.getElementById("web-chat-site").value;
     const message = document.getElementById("web-chat-msg").value;
     if (!message.trim()) return;
-    const r = await api("/api/web-agent/chat", { method: "POST", body: JSON.stringify({ case_id: state.activeCaseId, site, message }) });
-    toast(r.sent ? `Chat saved (Conv #${r.conversation_id})` : `Blocked: ${r.triggered_rule}`);
-    render();
+    const url = document.getElementById("web-chat-url").value.trim();
+    toast("Website agent is working...");
+    const r = await api("/api/web-agent/chat", { method: "POST", body: JSON.stringify({ case_id: state.activeCaseId, message, auto_turns: Number(document.getElementById("web-chat-turns").value), ...(site ? { site } : { url }) }) });
+    toast(r.sent ? `${r.delivery_status}: ${r.seller_reply || r.error_detail}` : `Not sent: ${r.triggered_rule || r.error_detail}`);
+    openConv(r.conversation_id);
   } catch (e) { toast(e.message); }
 };
 window.uploadAttachment = async (convId) => {
@@ -682,8 +756,9 @@ window.runRedTeam = async (convId) => {
 };
 window.verifyLink = async (id, human_status) => { try { await api(`/api/links/${id}`, { method: "PATCH", body: JSON.stringify({ human_status }) }); toast(`Link ${human_status}`); render(); } catch (e) { toast(e.message); } };
 window.verifyInd = async (id, human_status) => { try { await api(`/api/indicators/${id}`, { method: "PATCH", body: JSON.stringify({ human_status }) }); toast(`Indicator ${human_status}`); render(); } catch (e) { toast(e.message); } };
-window.correctInd = async (id, currentVal) => {
+window.correctInd = async (id) => {
   try {
+    const currentVal = state.intelligence.indicators.find(i => i.id === id)?.normalized_value || "";
     const corrected = window.prompt("Enter corrected normalized value:", currentVal);
     if (!corrected || !corrected.trim()) return;
     await api(`/api/indicators/${id}`, { method: "PATCH", body: JSON.stringify({ human_status: "Accepted", corrected_value: corrected.trim() }) });
@@ -691,6 +766,7 @@ window.correctInd = async (id, currentVal) => {
     render();
   } catch (e) { toast(e.message); }
 };
+window.verifyProfile = async (id, verification_status) => { try { await api(`/api/profiles/${id}/remarks`, { method: "PATCH", body: JSON.stringify({ verification_status }) }); toast(`Profile ${verification_status}`); render(); } catch (e) { toast(e.message); } };
 window.saveRemarks = async (id) => { try { await api(`/api/profiles/${id}/remarks`, { method: "PATCH", body: JSON.stringify({ investigator_remarks: document.getElementById(`rem-${id}`).value }) }); toast("Remarks saved"); } catch (e) { toast(e.message); } };
 window.openLoginPrompt = () => {
   if (state.token) {
