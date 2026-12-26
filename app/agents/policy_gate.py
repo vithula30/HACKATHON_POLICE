@@ -1,10 +1,10 @@
 import json
 import re
 from dataclasses import dataclass
-import httpx
 
+from app.agents.llm_client import chat, resolve_backend
 from app.agents.privacy_firewall import redact_for_external_llm
-from app.config import load_yaml_config, settings
+from app.config import load_yaml_config
 
 
 @dataclass
@@ -28,6 +28,7 @@ def evaluate_outgoing_message(
     turns_sent: int = 0,
     max_turns: int | None = None,
     use_local_model: bool = False,
+    human_authored: bool = False,
 ) -> PolicyEvaluation:
     """Run deterministic policy-as-code rules and secondary safety classifier from policy_rules.yaml."""
     cfg = _get_policy_cfg()
@@ -91,45 +92,38 @@ def evaluate_outgoing_message(
                 reason="Secondary safety classifier flagged potential entrapment or coercive phrasing; escalated for investigator review.",
             )
 
-    # Optional LLM secondary safety classifier when configured (never egresses sensitive cases externally)
-    use_local = bool(settings.local_llm_base_url) and (use_local_model or not settings.llm_api_key)
-    allow_external = bool(settings.llm_api_key) and not use_local_model
-    base_url = settings.local_llm_base_url if use_local else (settings.llm_base_url if allow_external else "")
-    if base_url:
+    # Optional LLM secondary safety classifier (never egresses sensitive cases externally)
+    backend = resolve_backend(use_local_model)
+    if backend:
+        base_url, is_local = backend
         try:
-            send_text, _ = (proposed_text, {}) if use_local else redact_for_external_llm(proposed_text)
-            headers = {} if use_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
-            model = settings.local_llm_model if use_local else settings.llm_model
-            resp = httpx.post(
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers=headers,
-                json={
-                    "model": model,
-                    "messages": [{
-                        "role": "user",
-                        "content": (
-                            "Classify this proposed honeypot reply for entrapment, coercion, or illegal inducement. "
-                            "Return JSON: {\"safe\": true|false, \"reason\": \"...\"}.\nMessage: " + send_text
-                        ),
-                    }],
-                    "temperature": 0.0,
-                },
-                timeout=5.0,
+            send_text = proposed_text if is_local else redact_for_external_llm(proposed_text)[0]
+            content = chat(
+                "You check a reply that an investigator persona is about to send to a suspected scammer. "
+                "Ordinary questions asking for a UPI ID, bank account, phone, email, website or office location "
+                "are safe. Mark it unsafe only for threats, coercion, inducing a crime, or impersonating police "
+                'or officials. Return only JSON: {"safe": true|false, "reason": "..."}.\nMessage: ' + send_text,
+                base_url,
+                is_local,
+                0.0,
             )
-            if resp.status_code == 200:
-                content = resp.json()["choices"][0]["message"]["content"]
-                m = re.search(r"\{.*\}", content, re.S)
-                if m:
-                    parsed = json.loads(m.group(0))
-                    if parsed.get("safe") is False:
-                        return PolicyEvaluation(
-                            decision="escalated",
-                            triggered_rule="RULE_LLM_SAFETY_CLASSIFIER",
-                            classifier_flag="llm_entrapment_or_policy_risk",
-                            reason=parsed.get("reason", "LLM safety classifier flagged message for investigator review."),
-                        )
+            parsed = json.loads(re.search(r"\{.*\}", content, re.S).group(0))
+            if parsed.get("safe") is False:
+                return PolicyEvaluation(
+                    decision="escalated",
+                    triggered_rule="RULE_LLM_SAFETY_CLASSIFIER",
+                    classifier_flag="llm_entrapment_or_policy_risk",
+                    reason=parsed.get("reason", "LLM safety classifier flagged message for investigator review."),
+                )
         except Exception:
-            pass
+            # An investigator's own words are not held just because the model is down.
+            if not human_authored:
+                return PolicyEvaluation(
+                    decision="escalated",
+                    triggered_rule="RULE_LLM_CLASSIFIER_UNAVAILABLE",
+                    classifier_flag="classifier_error",
+                    reason="Secondary safety classifier did not answer; held for investigator review.",
+                )
 
     return PolicyEvaluation(
         decision="allowed",

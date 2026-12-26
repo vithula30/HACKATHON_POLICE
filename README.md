@@ -18,6 +18,7 @@ Built for the **Agentic AI-Powered Interactive Honeypots for Cybercrime Suspect 
 ```powershell
 python -m pip install -r requirements.txt
 playwright install chromium
+ollama pull qwen3.5:4b
 copy .env.example .env
 # Edit .env to set AUTH_SECRET and passwords for investigator / supervisor / viewer
 uvicorn app.main:app --reload --port 8000

@@ -133,6 +133,9 @@ def verify_audit_chain(db: Session) -> Dict[str, Any]:
         except Exception as exc:
             return {"valid": False, "total_entries": len(entries), "broken_at_seq": None, "message": f"Audit anchor error: {exc}"}
 
+    if not entries and (AUDIT_ANCHOR_PATH.exists() or AUDIT_BACKUP_ANCHOR_PATH.exists()):
+        return {"valid": False, "total_entries": 0, "broken_at_seq": None, "message": "Audit log is empty but an anchor exists (all entries deleted)."}
+
     if not entries:
         return {"valid": True, "total_entries": 0, "broken_at_seq": None, "message": "Audit chain is empty (valid genesis state)."}
 

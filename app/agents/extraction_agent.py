@@ -4,10 +4,10 @@ import re
 from dataclasses import dataclass
 from typing import List
 from urllib.parse import urlparse
-import httpx
 
+from app.agents.llm_client import chat, resolve_backend
 from app.agents.privacy_firewall import redact_for_external_llm, unredact_from_llm
-from app.config import load_yaml_config, settings
+from app.config import load_yaml_config
 
 
 def _agent_cfg():
@@ -115,42 +115,33 @@ def verify_base58check(addr: str) -> bool:
 
 def _extract_llm_claims(text: str, use_local_model: bool = False) -> List[tuple]:
     """Optional LLM-assisted extraction for unstructured claims behind Privacy Firewall."""
-    use_local = bool(settings.local_llm_base_url) and (use_local_model or not settings.llm_api_key)
-    if use_local_model and not settings.local_llm_base_url:
-        return []  # Sensitive case: never egress to external LLM
-    base_url = settings.local_llm_base_url if use_local else (settings.llm_base_url if settings.llm_api_key else "")
-    if not base_url:
+    backend = resolve_backend(use_local_model)
+    if not backend:
         return []
+    base_url, is_local = backend
     try:
-        send_text, mapping = (text, {}) if use_local else redact_for_external_llm(text)
-        headers = {} if use_local else {"Authorization": f"Bearer {settings.llm_api_key}"}
-        model = settings.local_llm_model if use_local else settings.llm_model
+        send_text, mapping = (text, {}) if is_local else redact_for_external_llm(text)
         prompt = (
             "Extract any claimed person names, organisations, locations, or advertised schemes from this message. "
             "Return JSON list of objects: [{\"type\": \"name_alias|location|organisation|product_scheme\", \"value\": \"...\"}].\n"
             f"Message: {send_text}"
         )
-        resp = httpx.post(
-            f"{base_url.rstrip('/')}/chat/completions",
-            headers=headers,
-            json={"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.1},
-            timeout=6.0,
-        )
-        if resp.status_code == 200:
-            content = resp.json()["choices"][0]["message"]["content"]
-            m = re.search(r"\[.*\]", content, re.S)
-            if m:
-                parsed = json.loads(m.group(0))
-                out = []
-                for obj in parsed:
-                    t = obj.get("type", "")
-                    v = unredact_from_llm(str(obj.get("value", "")), mapping).strip()
-                    if t in ("name_alias", "location", "organisation", "product_scheme") and v:
-                        out.append((t, v))
-                return out
+        content = chat(prompt, base_url, is_local, 0.1)
+        m = re.search(r"\[.*\]", content, re.S)
+        if m:
+            parsed = json.loads(m.group(0))
+            out = []
+            for obj in parsed:
+                t = obj.get("type", "")
+                v = unredact_from_llm(str(obj.get("value", "")), mapping).strip()
+                if t in ("name_alias", "location", "organisation", "product_scheme") and v:
+                    out.append((t, v))
+            return out
     except Exception:
         pass
     return []
+
+
 def normalize_phone_e164(raw: str) -> str:
     digits = re.sub(r"\D", "", raw)
     cc_digits = re.sub(r"\D", "", DEFAULT_COUNTRY_CODE)

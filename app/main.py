@@ -1,10 +1,12 @@
 import asyncio
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import socket
 from pathlib import Path
@@ -65,6 +67,8 @@ from app.services.evidence_service import build_consolidated_records, export_cas
 from app.services.simulator_service import run_synthetic_benchmark
 
 
+POLL_LOCK = threading.Lock()  # background and manual polls must not process a message twice
+logger = logging.getLogger(__name__)
 RUNTIME_STATE: Dict[str, Any] = {"kill_switch": settings.global_kill_switch}
 STATIC_DIR = BASE_DIR / "app" / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -455,25 +459,29 @@ def seed_demo_data(db: Session):
         process_incoming_pipeline(db, cv, msg_text, cv_cfg["suspect_handle"])
 
 
-def _poll_telegram_sync() -> None:
-    db = SessionLocal()
-    try:
-        _run_telegram_poll(db)
-    finally:
-        db.close()
+def _poll_live_platforms() -> None:
+    runs = []
+    if settings.telegram_bot_token:
+        runs.append(_run_telegram_poll)
+    if settings.discord_bot_token and settings.discord_channel_id:
+        runs.append(_run_discord_poll)
+    for run in runs:
+        db = SessionLocal()
+        try:
+            run(db)
+        except Exception:
+            logger.exception("Background poll failed: %s", run.__name__)
+        finally:
+            db.close()
 
 
-async def _telegram_background_poller():
+async def _background_poller():
     while True:
         try:
-            await asyncio.sleep(15)
-            if not settings.telegram_bot_token:
-                continue
-            await asyncio.to_thread(_poll_telegram_sync)
+            await asyncio.sleep(5)
+            await asyncio.to_thread(_poll_live_platforms)
         except asyncio.CancelledError:
             break
-        except Exception:
-            pass
 
 
 @asynccontextmanager
@@ -485,7 +493,8 @@ async def lifespan(_app: FastAPI):
         seed_demo_data(db)
     finally:
         db.close()
-    poller_task = asyncio.create_task(_telegram_background_poller()) if settings.telegram_bot_token else None
+    has_live = settings.telegram_bot_token or (settings.discord_bot_token and settings.discord_channel_id)
+    poller_task = asyncio.create_task(_background_poller()) if has_live else None
     try:
         yield
     finally:
@@ -844,6 +853,7 @@ def manual_send_message(conv_id: int, payload: OutgoingManualIn, db: Session = D
         case_approved=(case.approval_status == "Approved") if case else False,
         kill_switch_active=RUNTIME_STATE["kill_switch"],
         conversation_status="Active",  # Manual takeover can send even if AI is paused, unless kill switch/blocklist triggers
+        human_authored=True,
         use_local_model=bool(scope_cfg.get("sensitive", False)),
     )
     receipt = PolicyReceipt(
@@ -1081,6 +1091,7 @@ def inspect_website(payload: WebInspectIn, db: Session = Depends(get_db), user: 
         gate = evaluate_outgoing_message(
             payload.enquiry_message,
             case_approved=True,
+            human_authored=True,
             kill_switch_active=RUNTIME_STATE["kill_switch"],
             conversation_status="Active",
             use_local_model=bool(scope_cfg.get("sensitive", False)),
@@ -1238,6 +1249,7 @@ def chat_with_test_shop(payload: WebChatIn, db: Session = Depends(get_db), user:
     gate = evaluate_outgoing_message(
         payload.message,
         case_approved=True,
+        human_authored=True,
         kill_switch_active=RUNTIME_STATE["kill_switch"],
         conversation_status="Active",
         use_local_model=bool(scope_cfg.get("sensitive", False)),
@@ -1305,6 +1317,11 @@ def chat_with_test_shop(payload: WebChatIn, db: Session = Depends(get_db), user:
 
 
 def _run_telegram_poll(db: Session) -> Dict[str, Any]:
+    with POLL_LOCK:
+        return _telegram_poll_locked(db)
+
+
+def _telegram_poll_locked(db: Session) -> Dict[str, Any]:
     conn = TelegramConnector()
     offset = _get_telegram_offset(db)
     updates = conn.receive_messages(offset=offset)
@@ -1372,9 +1389,24 @@ def poll_x_dms(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get
     return {"events_received": len(events), "processed": processed, "quarantined": quarantined}
 
 
+def _discord_sent_before(message_id: int, conv: Conversation) -> bool:
+    """Discord snowflake IDs embed the send time; skip channel history older than the conversation."""
+    sent = datetime.fromtimestamp(((message_id >> 22) + 1420070400000) / 1000, timezone.utc)
+    return sent.replace(tzinfo=None) < conv.created_at.replace(tzinfo=None)
+
+
 @app.post("/api/platforms/discord/poll")
 def poll_discord(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     require_write_role(user)
+    return _run_discord_poll(db)
+
+
+def _run_discord_poll(db: Session) -> Dict[str, Any]:
+    with POLL_LOCK:
+        return _discord_poll_locked(db)
+
+
+def _discord_poll_locked(db: Session) -> Dict[str, Any]:
     row = db.query(SystemState).filter(SystemState.key == "discord_offset").first()
     offset = int(row.value) if (row and row.value.isdigit()) else None
     msgs = DiscordConnector().receive_messages(offset=offset)
@@ -1393,6 +1425,8 @@ def poll_discord(db: Session = Depends(get_db), user: Dict[str, str] = Depends(g
         if not cv:
             quarantined += 1
             append_audit_log(db, "UNSOLICITED_DISCORD_QUARANTINED", "discord_poller", "unassigned_channel", m["channel_id"], {"sender": m["sender_handle"], "text_preview": m["text"][:120]})
+            continue
+        if mid is not None and _discord_sent_before(mid, cv):
             continue
         if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == m["external_msg_id"]).first():
             process_incoming_pipeline(db, cv, m["text"], m["sender_handle"], m["external_msg_id"])

@@ -44,6 +44,9 @@ def isolated_test_storage(tmp_path_factory):
     audit_mod.AUDIT_BACKUP_ANCHOR_PATH = backup_anchor
 
     db_mod.Base.metadata.create_all(bind=test_engine)
+    # Tests must not call a real model or platform even when the developer's .env configures them
+    for name in ("local_llm_base_url", "llm_api_key", "telegram_bot_token", "discord_bot_token", "email_app_password", "whatsapp_access_token"):
+        setattr(cfg.settings, name, "")
     yield
 
 

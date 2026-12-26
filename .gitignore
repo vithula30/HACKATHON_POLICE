@@ -9,3 +9,6 @@ data/attachments/
 data/audit_anchor.json
 .audit_anchor_backup.json
 *.zip
+
+.venv/
+data/auth_secret

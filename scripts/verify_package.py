@@ -25,8 +25,11 @@ def _load_auth_secret(explicit: str = "") -> str:
         for line in env_path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line.startswith("AUTH_SECRET=") and not line.startswith("#"):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return ""
+                value = line.split("=", 1)[1].strip().strip('"').strip("'")
+                if value:
+                    return value
+    secret_file = Path(__file__).resolve().parent.parent / "data" / "auth_secret"
+    return secret_file.read_text(encoding="utf-8").strip() if secret_file.exists() else ""
 
 
 def verify_package(target: Path, auth_secret: str = "") -> int:

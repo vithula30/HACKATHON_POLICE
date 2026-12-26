@@ -47,11 +47,12 @@ class Settings(BaseSettings):
 
     # Optional locally hosted model for sensitive cases
     local_llm_base_url: str = os.getenv("LOCAL_LLM_BASE_URL", "")
-    local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "llama3.1")
+    local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "qwen3.5:4b")
+    llm_timeout_seconds: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "90"))
 
     # Auth / RBAC (ON by default)
     auth_required: bool = os.getenv("AUTH_REQUIRED", "true").lower() == "true"
-    auth_secret: str = os.getenv("AUTH_SECRET", "") or secrets.token_hex(32)
+    auth_secret: str = os.getenv("AUTH_SECRET", "")
     auth_token_ttl_seconds: int = int(os.getenv("AUTH_TOKEN_TTL_SECONDS", "3600"))
     auth_max_failed_attempts: int = int(os.getenv("AUTH_MAX_FAILED_ATTEMPTS", "5"))
     auth_lockout_seconds: int = int(os.getenv("AUTH_LOCKOUT_SECONDS", "300"))
@@ -90,3 +91,10 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+# A missing or blank AUTH_SECRET must not be empty (forgeable) or change per restart (breaks the audit chain).
+if not settings.auth_secret.strip():
+    _secret_file = DATA_DIR / "auth_secret"
+    if not _secret_file.exists():
+        _secret_file.write_text(secrets.token_hex(32), encoding="utf-8")
+    settings.auth_secret = _secret_file.read_text(encoding="utf-8").strip()

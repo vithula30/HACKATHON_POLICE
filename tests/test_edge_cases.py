@@ -1,3 +1,4 @@
+import time
 """
 Expanded test suite covering edge cases, security hardening, cross-case correlation,
 webhook deduplication, audit chain tampering, and all 11 bug fixes.
@@ -127,7 +128,8 @@ def test_discord_poll_dedup_suggest_only_and_kill_switch():
         client.post("/api/conversations", json={"case_id": cid, "platform": "Discord", "suspect_handle": "1234567890123"})
 
         # Poll same Discord message ID twice -> second must process 0 (dedup)
-        fake_msgs = [{"message_id": "9001", "channel_id": "1234567890123", "sender_handle": "@scam_dc", "external_msg_id": "dc_9001", "text": "Pay Rs 999 to discordtest@ybl"}]
+        sent_now = str((int(time.time() * 1000) + 5000 - 1420070400000) << 22)  # Discord IDs embed the send time
+        fake_msgs = [{"message_id": sent_now, "channel_id": "1234567890123", "sender_handle": "@scam_dc", "external_msg_id": "dc_9001", "text": "Pay Rs 999 to discordtest@ybl"}]
         with patch("app.connectors.discord_connector.DiscordConnector.receive_messages", return_value=fake_msgs):
             d1 = client.post("/api/platforms/discord/poll").json()
             d2 = client.post("/api/platforms/discord/poll").json()

@@ -88,8 +88,8 @@ async function loadDashboard() {
   sel.innerHTML = cases.map(c => `<option value="${c.id}" ${c.id === state.activeCaseId ? "selected" : ""}>${escapeHtml(c.case_ref)} — ${escapeHtml(c.title.slice(0, 22))}</option>`).join("");
 
   const caseConvs = state.dashboard.conversations.filter(c => c.case_id === state.activeCaseId);
-  if ((!state.activeConvId || !caseConvs.some(c => c.id === state.activeConvId)) && caseConvs.length) {
-    state.activeConvId = caseConvs[0].id;
+  if (!caseConvs.some(c => c.id === state.activeConvId)) {
+    state.activeConvId = caseConvs.length ? caseConvs[0].id : null;
   }
 
   const ksBtn = document.getElementById("kill-switch-btn");
@@ -190,6 +190,16 @@ function renderCases(el) {
           <label for="c-sensitive" style="margin:0;">Sensitive Case (prefer Local LLM if configured)</label>
         </div>
         <button class="btn btn-primary" onclick="createCase()">Create Case</button>
+      </div>
+      <div class="card">
+        <div class="card-title">Add Conversation to Active Case</div>
+        <div class="form-row"><label>Platform</label>
+          <select id="n-platform" class="select-input">
+            ${state.dashboard.connections.map(cn => `<option value="${escapeHtml(cn.platform)}">${escapeHtml(cn.platform)} (${escapeHtml(cn.status)})</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-row"><label>Account (Telegram: chat ID, Discord: channel ID, Email: address)</label><input id="n-handle" class="input" /></div>
+        <button class="btn btn-primary" onclick="createConversation()">Add Conversation</button>
       </div>
       <div class="card">
         <div class="card-title">Existing Cases & Scope Approval</div>
@@ -585,6 +595,15 @@ window.createCase = async () => {
     state.activeCaseId = res.id;
     toast(`Created ${res.case_ref}`);
     render();
+  } catch (e) { toast(e.message); }
+};
+window.createConversation = async () => {
+  try {
+    const suspect_handle = document.getElementById("n-handle").value.trim();
+    if (!suspect_handle || !state.activeCaseId) return;
+    const r = await api("/api/conversations", { method: "POST", body: JSON.stringify({ case_id: state.activeCaseId, platform: document.getElementById("n-platform").value, suspect_handle }) });
+    state.activeConvId = r.id;
+    switchScreen("workspace");
   } catch (e) { toast(e.message); }
 };
 window.approveCase = async (id) => { try { await api(`/api/cases/${id}/approve`, { method: "POST" }); toast("Case scope approved"); render(); } catch (e) { toast(e.message); } };
