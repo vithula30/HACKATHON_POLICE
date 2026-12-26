@@ -215,7 +215,7 @@ def _reaction(message: str, gap_map: Dict) -> Tuple[str, str, str]:
     if has(r"otps?|pin|password|cvv"):
         return "request for a secret", "Sorry, I am not comfortable sharing that.", "Sorry, woh share nahi kar sakte."
     if has(r"police|cyber ?cell|cops?|bot|robot|fake|why (?:so|do you|are you)|itne sawal|kyu|kyun"):
-        return "suspicion", "Nothing like that, I just want to be careful before buying.", "Aisa kuch nahi, bas lene se pehle careful rehna hai."
+        return "suspicion", "I just want to be careful before buying, that is all.", "Bas lene se pehle careful rehna hai, aur kuch nahi."
     if has(r"(?:did|have) you (?:pay|paid|send|sent)|payment (?:done|kiya|hua)|paid\?*|paise bheje"):
         return "asking whether payment was made", "Not yet, I want to check the details first.", "Abhi nahi, pehle details check karni hai."
     if "[attachment" in low:
