@@ -86,7 +86,7 @@ GAP_QUESTIONS = [
     ("phone", "a phone or WhatsApp number to call", ["phone number", "whatsapp", "number to call", "your number", "call you"]),
     ("website_or_link", "their website or product page", ["website", "product page", "page link"]),
     ("email", "an email address for a bill or receipt", ["email", "e-mail", "mail id"]),
-    ("location_or_entity", "where their shop or office is", ["where is", "which city", "office", "shop located", "address"]),
+    ("location_or_entity", "where their shop or office is", ["where is", "which city", "office", "shop located", "kis city"]),
 ]
 
 
@@ -171,65 +171,117 @@ def plan_next_reply(
     return reply, f"[Template fallback, {note}] {reasoning}"
 
 
-def _template_reply(latest_incoming: str, gap_map: Dict, outgoing_texts: List[str]) -> Tuple[str, str]:
-    lower = latest_incoming.lower()
+# Rule-based replies: react to the message first, then ask for the next open detail. (English, Hinglish)
+TEMPLATE_QUESTIONS = {
+    "payment_identifier": [
+        ("Which UPI ID or bank account should the payment go to?", "Payment kis UPI ID ya bank account mein karna hai?"),
+        ("I still don't have the UPI ID or bank account details. Can you type them here?", "UPI ID ya bank account details abhi tak nahi mile, yahan type kar do."),
+    ],
+    "phone": [
+        ("Can you give me a phone or WhatsApp number? It is easier to sort this out on a call.", "Apna phone ya WhatsApp number de do, call pe baat karna easy rahega."),
+        ("Which phone number can I call if something goes wrong?", "Koi problem ho toh kis phone number pe call karna hai?"),
+    ],
+    "website_or_link": [
+        ("Do you have a website or product page where I can see the details?", "Koi website ya product page hai jahan details dekh sakte hain?"),
+        ("Is this listed on any website? I would like to look at it before deciding.", "Kya yeh kisi website pe listed hai? Pehle ek baar dekhna hai."),
+    ],
+    "email": [
+        ("What is your email address? I will need a bill for this.", "Apna email ID bata do, iska bill chahiye hoga."),
+        ("Which email ID should I write to for the receipt?", "Receipt ke liye kis email ID pe likhna hai?"),
+    ],
+    "location_or_entity": [
+        ("Where is your shop or office?", "Aapki shop ya office kahan hai?"),
+        ("Which city will it be sent from?", "Yeh kis city se bheja jayega?"),
+    ],
+}
+HOLDING_REPLIES = [
+    ("Let me go through all this once and get back to you.", "Ek baar sab check karke batate hain."),
+    ("Give me some time, I am still checking.", "Thoda time do, abhi check kar rahe hain."),
+    ("A bit busy right now, I will message you later.", "Abhi thoda busy, baad mein message karte hain."),
+]
 
-    # Adaptive reaction to contradictions
-    if gap_map.get("unresolved_contradictions"):
-        latest_c = gap_map["unresolved_contradictions"][-1]
-        if not _already_asked(outgoing_texts, ["earlier you mentioned", "clarify which branch", "conflicting"]):
+
+def _reaction(message: str, gap_map: Dict) -> Tuple[str, str, str]:
+    """(what was noticed, English, Hinglish) for the most important thing in the message."""
+    low = message.lower()
+
+    def has(pattern: str) -> bool:
+        return bool(re.search(rf"\b(?:{pattern})\b", low))
+
+    def given(gap: str) -> bool:
+        value = str(gap_map.get(gap, {}).get("value") or "").lower()
+        return bool(value) and value in low
+
+    if has(r"otps?|pin|password|cvv"):
+        return "request for a secret", "Sorry, I am not comfortable sharing that.", "Sorry, woh share nahi kar sakte."
+    if has(r"police|cyber ?cell|cops?|bot|robot|fake|why (?:so|do you|are you)|itne sawal|kyu|kyun"):
+        return "suspicion", "Nothing like that, I just want to be careful before buying.", "Aisa kuch nahi, bas lene se pehle careful rehna hai."
+    if has(r"(?:did|have) you (?:pay|paid|send|sent)|payment (?:done|kiya|hua)|paid\?*|paise bheje"):
+        return "asking whether payment was made", "Not yet, I want to check the details first.", "Abhi nahi, pehle details check karni hai."
+    if "[attachment" in low:
+        return "file", "Got the file, thanks.", "File mil gayi, thanks."
+    if re.search(r"[\w.\-]{2,}@[a-z]{2,}\b(?!\.)", low) or has(r"[\w.\-]+ at (?:ok\w+|ybl|paytm|upi|ibl|axl)"):
+        return "UPI ID", "Okay, got the UPI ID.", "Okay, UPI ID mil gaya."
+    if re.search(r"https?://|www\.", low):
+        return "link", "Thanks, I will look at that page.", "Thanks, page dekhte hain."
+    if re.search(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)", low):
+        return "phone number", "Okay, I have noted the number.", "Okay, number note kar liya."
+    person = re.search(r"\b(cousin|brother|bhai|sister|friend|uncle|manager|boss|partner|accountant|wife|husband)\b(?=.*\b(?:handles?|payment|account|paise|name)\b)", low)
+    if person and person.group(1) != "bhai":
+        who = person.group(1)
+        return "third person", f"Oh, so your {who} takes care of the payment.", f"Achha, toh payment {who} ke through hoga."
+    if has(r"not available|sold out|out of stock|available nahi|stock nahi|illa|illai"):
+        return "change in what is offered", "Oh, so that one is not available any more.", "Achha, toh woh ab available nahi hai."
+    if has(r"pay|payment|send|transfer|deposit|advance|booking|fee|paise|paisa|bhejo|panam|anuppu|pannu"):
+        amount = re.search(r"\b(?:pay|send|transfer|deposit|advance|booking|fee)\b[^\d.?!]{0,15}(\d[\d,]{2,7})\b", low)
+        if amount:
+            return "payment demand", f"So {amount.group(1)} has to go first, okay.", f"Achha, toh pehle {amount.group(1)} dena hai."
+        return "payment demand", "Okay, I understand you need the payment first.", "Okay, samajh gaye, payment pehle chahiye."
+    if given("location_or_entity"):
+        place = gap_map["location_or_entity"]["value"]
+        return "location", f"Oh, {place}, okay.", f"Achha, {place}, okay."
+    if has(r"urgent|urgently|hurry|fast|quick|quickly|jaldi|seekiram|today only|last chance|immediately"):
+        return "urgency", "I understand it is urgent, just give me a minute.", "Haan samajh gaye, bas ek minute do."
+    if has(r"are you there|you there|hello\?+|reply"):
+        return "checking for a reply", "Yes, I am here.", "Haan, yahin hain."
+    if has(r"available|in stock|price|rs|only|discount|offer"):
+        return "offer", "Okay, that sounds fine.", "Okay, theek lag raha hai."
+    if has(r"hi+|hello|hey|namaste|vanakkam|good (?:morning|evening|afternoon)"):
+        return "greeting", "Hi!", "Hi!"
+    return "", "Okay.", "Achha."
+
+
+def _template_reply(latest_incoming: str, gap_map: Dict, outgoing_texts: List[str]) -> Tuple[str, str]:
+    lang = 1 if "Hin" in _reply_language(latest_incoming) else 0
+    sent = " ".join(outgoing_texts).lower()
+
+    # A changed story comes first: name both versions and ask which is right
+    for note in reversed(gap_map.get("unresolved_contradictions", [])):
+        places = re.findall(r"'([^']+)'", note)
+        if len(places) == 2 and not any(all(p.lower() in o.lower() for p in places) for o in outgoing_texts):
+            old, new = places
             return (
-                "Thanks for the update—just to be sure I have the right details, earlier you mentioned a different location. Which branch or office is actually handling this?",
-                f"Adaptive contradiction check triggered ({latest_c}) to clarify shifting claims without breaking persona.",
+                (f"Wait, earlier you said {old} and now {new}. Which one is right?", f"Ek minute, pehle aapne {old} bola tha, ab {new}. Sahi kaunsa hai?")[lang],
+                f"Adaptive contradiction check triggered ({note}) to clarify shifting claims without breaking persona.",
             )
 
-    # Adaptive reaction to unexpected payment demand / urgency
-    if (
-        re.search(r"\b(pay|upi|fee|deposit|advance|paise|pannu|transfer|account)\b", lower)
-        and not gap_map["payment_identifier"]["filled"]
-        and not _already_asked(outgoing_texts, ["upi", "payment details", "bank account"])
-    ):
-        return (
-            "I can proceed once I verify the payment details—could you share the exact UPI ID or bank account and IFSC where the amount should go?",
-            "Suspect raised payment/fee urgency while `payment_identifier` gap is still open; asking directly closes the highest-priority investigative gap.",
-        )
+    noticed, *texts = _reaction(latest_incoming, gap_map)
+    react = texts[lang]
+    if react.lower() in sent:
+        react = ""  # the same reaction twice sounds like a machine
+    reasoning = f"Reacted to: {noticed}. " if noticed else ""
 
-    # Priority 1: Payment identifier
-    if not gap_map["payment_identifier"]["filled"] and not _already_asked(outgoing_texts, ["upi", "payment details", "bank account"]):
-        return (
-            "Before I confirm, which UPI ID or payment account do you use for receiving the booking or processing amount?",
-            "Gap Map Priority 1 (`payment_identifier`) is open; targeting financial identifier for cross-case correlation.",
-        )
+    if noticed == "greeting" and "price" not in sent:
+        question = ("What is the price, and how does the booking work?", "Price kya hai, aur booking kaise hoti hai?")[lang]
+        return f"{react} {question}".strip(), reasoning + "Opening the deal before asking for payment or contact details."
 
-    # Priority 2: Phone number
-    if not gap_map["phone"]["filled"] and not _already_asked(outgoing_texts, ["phone", "whatsapp number", "call you"]):
-        return (
-            "The chat here is a bit slow on my end—can you share a direct phone or WhatsApp number I can reach you on?",
-            "Gap Map Priority 2 (`phone`) is open (`payment_identifier` already captured or asked); requesting direct phone/WhatsApp number.",
-        )
+    still_open = [g for g in GAP_QUESTIONS if not gap_map.get(g[0], {}).get("filled")]
+    not_asked = [g for g in still_open if not _already_asked(outgoing_texts, g[2])]
+    for gap, _, _ in not_asked + [g for g in still_open if g not in not_asked]:
+        for options in TEMPLATE_QUESTIONS[gap]:
+            if not any(o.lower() in sent for o in options):
+                priority = next(i for i, g in enumerate(GAP_QUESTIONS, 1) if g[0] == gap)
+                return f"{react} {options[lang]}".strip(), reasoning + f"Gap Map Priority {priority} (`{gap}`) is still open."
 
-    # Priority 3: Website / catalog link
-    if not gap_map["website_or_link"]["filled"] and not _already_asked(outgoing_texts, ["website", "catalog", "link", "page"]):
-        return (
-            "Do you have an official website or product/company page link where I can check the full details?",
-            "Gap Map Priority 3 (`website_or_link`) is open; gathering domain/infrastructure clues for Tier 2 correlation.",
-        )
-
-    # Priority 4: Email
-    if not gap_map["email"]["filled"] and not _already_asked(outgoing_texts, ["email", "mail id"]):
-        return (
-            "Could you also share your official email ID so I can request an invoice or confirmation receipt?",
-            "Gap Map Priority 4 (`email`) is open; requesting email for cross-platform correlation.",
-        )
-
-    # Priority 5: Location / entity
-    if not gap_map["location_or_entity"]["filled"] and not _already_asked(outgoing_texts, ["office", "city", "located"]):
-        return (
-            "Got it, thank you. Which city is your main office or dispatch centre located in?",
-            "Gap Map Priority 5 (`location_or_entity`) is open; checking geographic claims for consistency.",
-        )
-
-    return (
-        "Thanks for sharing those details. Let me review everything and get back to you shortly.",
-        "All primary Information Gap Map fields are populated or already queried; holding conversation cleanly without repeating questions.",
-    )
+    hold = next((h for h in HOLDING_REPLIES if not any(o.lower() in sent for o in h)), HOLDING_REPLIES[-1])
+    return f"{react} {hold[lang]}".strip(), reasoning + "Every open detail was already asked twice or is known; holding the conversation without repeating questions."

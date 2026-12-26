@@ -419,3 +419,37 @@ def test_plural_secrets_are_blocked(text):
 def test_tamil_english_message_gets_a_gloss():
     assert "Phone no, now laptop" in conversation_agent._tamil_gloss("Phone illa, ippo laptop mattum dhaan irukku")
     assert conversation_agent._tamil_gloss("Pay 2000 booking first") == ""
+
+
+# ---------- Rule-based replies ----------
+def rule_chat(messages, opener="Hi, is the phone still available?"):
+    from app.agents.extraction_agent import extract_indicators
+    gap, sent = conversation_agent.load_gap_map(""), [opener]
+    for text in messages:
+        items = [{"indicator_type": i.indicator_type, "normalized_value": i.normalized_value} for i in extract_indicators(text)]
+        gap = conversation_agent.update_gap_map_from_indicators(gap, items, [])
+        sent.append(conversation_agent._template_reply(text, gap, sent)[0])
+    return sent[1:]
+
+
+def test_rule_replies_react_to_the_message():
+    with llm_client.llm_disabled():
+        hi, pay, upi, cousin, pune, surat, otp = rule_chat([
+            "hi", "Yes available, Rs 18000. Pay 2000 booking first", "UPI is demo99 at okicici",
+            "My cousin handles payment, his name is Vikram Singh", "We are in Pune office", "No no, office is in Surat", "Send me your OTP",
+        ])
+    assert "UPI" not in hi and "price" in hi
+    assert "2000" in pay and "UPI ID" in pay
+    assert "got the UPI ID" in upi and "WhatsApp number" in upi  # selling "a phone" is not asking for a number
+    assert "cousin" in cousin and "Pune" in pune
+    assert "Pune" in surat and "Surat" in surat
+    assert "not comfortable" in otp
+
+
+def test_rule_replies_use_hinglish_never_repeat_and_pass_the_policy():
+    with llm_client.llm_disabled():
+        replies = rule_chat(["Bhai jaldi karo, payment karna hai"] + ["ok", "Pay now", "why so many questions?", "send money fast"] * 3)
+        assert "karna hai" in replies[0]
+        assert len(set(replies)) == len(replies)
+        for reply in replies:
+            assert policy_gate.evaluate_outgoing_message(reply, True, False).decision == "allowed", reply
