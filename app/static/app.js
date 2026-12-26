@@ -344,7 +344,7 @@ async function renderWorkspace(el) {
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">Live Conversation (${escapeHtml(cv.platform)} — <code>${escapeHtml(cv.suspect_handle)}</code>) ${statusBadge(cv.status)}</div>
+        <div class="card-title"><span>Live Conversation (${escapeHtml(cv.platform)} — <code>${escapeHtml(cv.suspect_handle)}</code>)</span> ${statusBadge(cv.status)}</div>
         <div class="chat-box">
           ${d.messages.map(m => `
             <div class="msg ${escapeHtml(m.direction)}">
