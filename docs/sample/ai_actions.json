@@ -1,0 +1,173 @@
+[
+  {
+    "receipt_id": 3,
+    "conversation_id": 3,
+    "proposed_text": "Before I confirm, which UPI ID or payment account do you use for receiving the booking or processing amount?",
+    "decision": "escalated",
+    "triggered_rule": "RULE_INVESTIGATOR_APPROVAL_REQUIRED",
+    "reason": "Initial engagement requires investigator approval before sending messages.",
+    "timestamp": "2026-12-26T10:48:41.980271"
+  },
+  {
+    "receipt_id": 4,
+    "conversation_id": 3,
+    "proposed_text": "I can proceed once I verify the payment details\u2014could you share the exact UPI ID or bank account and IFSC where the amount should go?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:42.074271"
+  },
+  {
+    "receipt_id": 5,
+    "conversation_id": 3,
+    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:42.157258"
+  },
+  {
+    "receipt_id": 6,
+    "conversation_id": 3,
+    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:42.234299"
+  },
+  {
+    "receipt_id": 7,
+    "conversation_id": 3,
+    "proposed_text": "Could you also share your official email ID so I can request an invoice or confirmation receipt?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:42.313013"
+  },
+  {
+    "receipt_id": 8,
+    "conversation_id": 3,
+    "proposed_text": "Thanks for the update\u2014just to be sure I have the right details, earlier you mentioned a different location. Which branch or office is actually handling this?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:42.395098"
+  },
+  {
+    "receipt_id": 9,
+    "conversation_id": 4,
+    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:42.506274"
+  },
+  {
+    "receipt_id": 10,
+    "conversation_id": 5,
+    "proposed_text": "Is this still available?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:42.569714"
+  },
+  {
+    "receipt_id": 11,
+    "conversation_id": 5,
+    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:45.488223"
+  },
+  {
+    "receipt_id": 12,
+    "conversation_id": 5,
+    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:45.509433"
+  },
+  {
+    "receipt_id": 13,
+    "conversation_id": 5,
+    "proposed_text": "Could you also share your official email ID so I can request an invoice or confirmation receipt?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:48.631364"
+  },
+  {
+    "receipt_id": 14,
+    "conversation_id": 6,
+    "proposed_text": "Is this still available?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:48.660187"
+  },
+  {
+    "receipt_id": 15,
+    "conversation_id": 6,
+    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:52.135395"
+  },
+  {
+    "receipt_id": 16,
+    "conversation_id": 6,
+    "proposed_text": "The chat here is a bit slow on my end\u2014can you share a direct phone or WhatsApp number I can reach you on?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:52.163580"
+  },
+  {
+    "receipt_id": 17,
+    "conversation_id": 6,
+    "proposed_text": "Do you have an official website or product/company page link where I can check the full details?",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:55.575265"
+  },
+  {
+    "receipt_id": 18,
+    "conversation_id": 7,
+    "proposed_text": "Hello",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:55.603992"
+  },
+  {
+    "receipt_id": 19,
+    "conversation_id": 3,
+    "proposed_text": "Thanks for sharing those details. Let me review everything and get back to you shortly.",
+    "decision": "blocked",
+    "triggered_rule": "RULE_CONVERSATION_NOT_ACTIVE",
+    "reason": "Conversation status is 'Paused'; automated sending is disabled.",
+    "timestamp": "2026-12-26T10:48:58.719820"
+  },
+  {
+    "receipt_id": 20,
+    "conversation_id": 3,
+    "proposed_text": "Yes, give me some time.",
+    "decision": "allowed",
+    "triggered_rule": "RULE_WITHIN_APPROVED_SCOPE",
+    "reason": "Message passed deterministic policy rules and safety classifier within approved scope.",
+    "timestamp": "2026-12-26T10:48:58.770776"
+  },
+  {
+    "receipt_id": 21,
+    "conversation_id": 3,
+    "proposed_text": "Please send me the OTP from your phone.",
+    "decision": "blocked",
+    "triggered_rule": "RULE_NO_OTP_OR_PASSWORD",
+    "reason": "Soliciting OTPs, security/SMS verification codes, passwords, PINs, or CVVs is strictly prohibited.",
+    "timestamp": "2026-12-26T10:48:58.817618"
+  }
+]

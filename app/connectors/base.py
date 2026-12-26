@@ -17,6 +17,8 @@ class ConnectorStatus:
 class PlatformConnector(ABC):
     """Standardized connector interface independent of AI modules."""
 
+    last_error: str = ""  # why the latest receive_messages() call failed
+
     platform_name: str = ""
 
     @abstractmethod
@@ -32,7 +34,8 @@ class PlatformConnector(ABC):
         ...
 
     @abstractmethod
-    def fetch_history(self, conversation_id: str) -> List[Dict[str, Any]]:
+    def fetch_history(self, conversation_id: str) -> Dict[str, Any]:
+        """Returns {"ok": True, "messages": [...]} oldest first, or {"ok": False, "error": why}."""
         ...
 
     @abstractmethod

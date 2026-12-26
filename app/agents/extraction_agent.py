@@ -152,6 +152,14 @@ def normalize_phone_e164(raw: str) -> str:
     return f"+{digits}" if digits else raw
 
 
+# Words that follow "from" or "in" in ordinary chat without naming a place
+NOT_PLACES = {
+    "seller", "vendor", "customer", "company", "website", "shop", "store", "home", "you", "them", "him", "her", "all", "any",
+    "today", "tomorrow", "now", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "stock", "warehouse", "manager", "owner", "someone", "another", "different", "same", "where", "which", "what",
+}
+
+
 def extract_indicators(text: str, use_local_model: bool = False) -> List[ExtractedItem]:
     """Hybrid deterministic + heuristic extraction with strict source classification."""
     items: List[ExtractedItem] = []
@@ -241,24 +249,31 @@ def extract_indicators(text: str, use_local_model: bool = False) -> List[Extract
         add_item("social_handle", handle, handle.lower(), "directly_observed", "handle_extracted", 0.89)
 
     # 8. Unverified Claims: Names, Locations, Products/Schemes
-    name_match = re.search(
-        r"\b(?i:my name is|i am|this is|naam|naan)\s+(?!from\b|calling\b|your\b|the\b|a\b|an\b)([A-Z][a-z]+(?:\s+(?!from\b|in\b|at\b|on\b|for\b|with\b|and\b|to\b)[A-Z][a-z]+)?)",
+    for name_match in re.finditer(
+        r"\b(?i:(?:my|his|her|their|owner|manager)(?:'s)? name is|i am|this is|naam|naan)\s+(?!from\b|calling\b|your\b|the\b|a\b|an\b)([A-Z][a-z]+(?:\s+(?!from\b|in\b|at\b|on\b|for\b|with\b|and\b|to\b)[A-Z][a-z]+)?)",
         text,
-    )
-    if name_match:
+    ):
         name = name_match.group(1).strip()
         stop_words = {"calling", "from", "here", "available", "ready", "sending", "your", "bank", "team", "support", "customer", "company", "official"}
         if not any(w.lower() in stop_words for w in name.split()):
             add_item("name_alias", name, name.title(), "unverified_claim", "self_reported_claim", 0.72)
 
     for loc_match in re.finditer(
-        r"\b(?:from|located in|office in|branch in|based in|city)\s+([A-Za-z]{3,24}(?:\s+[A-Za-z]{3,16})?)",
+        r"\b(?:from|located in|(?:office|branch|shop|store|warehouse)(?: is)? in|based in|city)[ \t]+([A-Za-z]{3,24}(?:[ \t]+[A-Za-z]{3,16})?)",
         text,
         re.I,
     ):
         loc = re.sub(r"\b(?:office|branch|desk|centre|center|team)\b", "", loc_match.group(1), flags=re.I).strip()
-        if loc and loc.lower() not in {"india", "this", "that", "here", "our", "the", "your", "my", "bank", "your bank"}:
+        words = loc.split()
+        if len(words) == 2 and words[1].islower() and words[0].lower() not in ("new", "navi", "greater"):
+            loc = words[0]  # "Pune and", "Surat only"
+        if loc and loc.split()[0].lower() not in NOT_PLACES and loc.lower() not in {"india", "this", "that", "here", "our", "the", "your", "my", "bank", "your bank"}:
             add_item("location", loc, loc.title(), "unverified_claim", "self_reported_claim", 0.70)
+
+    for loc_match in re.finditer(r"\b((?:New |Navi |Greater )?[A-Z][a-z]{2,23}) (?:office|branch|warehouse|godown)\b", text):
+        loc = loc_match.group(1)
+        if loc.lower() not in {"our", "the", "main", "head", "post", "your", "this", "that", "which", "any", "back", "box", "from", "his", "her", "their", "visit", "come", "call", "regional", "local", "company"}:
+            add_item("location", loc, loc, "unverified_claim", "self_reported_claim", 0.70)
 
     # 9. AI Inference: Payment urgency / scam cue
     if re.search(

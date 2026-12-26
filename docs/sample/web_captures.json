@@ -1,0 +1,211 @@
+[
+  {
+    "id": 1,
+    "url": "http://127.0.0.1:8014/test-sites/shop-alpha",
+    "status": "Step",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "28c5bc5355222fcc1658145d9793efff483449958ee5ff240882bc1b5d2a88a0",
+    "snapshot_file": "28c5bc5355222fcc.html",
+    "screenshot_file": "92d540bee7a504cf.png",
+    "screenshot_sha256": "92d540bee7a504cf502ea962da9fe586aa472fd94b687066c5d44f41ff8b1bc0",
+    "extracted": {
+      "conversation_id": 5,
+      "message_id": 18,
+      "step": 1,
+      "action": "opened page",
+      "interface": "chat: Seller Chat Input Chat with seller... (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:45.424525"
+  },
+  {
+    "id": 2,
+    "url": "http://127.0.0.1:8014/test-sites/shop-alpha",
+    "status": "Success",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "6b32817f73b2316b4dfe5b77a25a2405c1284c2fe09fdf4abd349dcd235eb537",
+    "snapshot_file": "6b32817f73b2316b.html",
+    "screenshot_file": "fc589d3e905c10f6.png",
+    "screenshot_sha256": "fc589d3e905c10f655de734284038f3ecbdb2a9ecc42064de61f2f02f8adae83",
+    "extracted": {
+      "conversation_id": 5,
+      "message_id": 18,
+      "step": 2,
+      "action": "sent message",
+      "interface": "chat: Seller Chat Input Chat with seller... (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:45.444426"
+  },
+  {
+    "id": 3,
+    "url": "http://127.0.0.1:8014/test-sites/shop-alpha",
+    "status": "Step",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "28c5bc5355222fcc1658145d9793efff483449958ee5ff240882bc1b5d2a88a0",
+    "snapshot_file": "28c5bc5355222fcc.html",
+    "screenshot_file": "92d540bee7a504cf.png",
+    "screenshot_sha256": "92d540bee7a504cf502ea962da9fe586aa472fd94b687066c5d44f41ff8b1bc0",
+    "extracted": {
+      "conversation_id": 5,
+      "message_id": 20,
+      "step": 1,
+      "action": "opened page",
+      "interface": "chat: Seller Chat Input Chat with seller... (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:48.573412"
+  },
+  {
+    "id": 4,
+    "url": "http://127.0.0.1:8014/test-sites/shop-alpha",
+    "status": "Success",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "236184b6efa2d2ddd6e170537515a2e024402de38ac1564ee2407a429b8aeacd",
+    "snapshot_file": "236184b6efa2d2dd.html",
+    "screenshot_file": "7501ad3c6c3a23e6.png",
+    "screenshot_sha256": "7501ad3c6c3a23e6f9f8c300f91cc7f4f00a5e3bf7cecb898c65cc5f9e7a03cf",
+    "extracted": {
+      "conversation_id": 5,
+      "message_id": 20,
+      "step": 2,
+      "action": "sent message",
+      "interface": "chat: Seller Chat Input Chat with seller... (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:48.582926"
+  },
+  {
+    "id": 5,
+    "url": "http://127.0.0.1:8014/test-sites/shop-gamma",
+    "status": "Step",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "58c387337373e68e1f38a6b0d244f30ad540e777868e156e0d92da4f1b7358db",
+    "snapshot_file": "58c387337373e68e.html",
+    "screenshot_file": "622dc23f82824ec0.png",
+    "screenshot_sha256": "622dc23f82824ec0e3da83f4ca0c716ef0fdf1df8cf7c72f856c66507012f579",
+    "extracted": {
+      "conversation_id": 6,
+      "message_id": 22,
+      "step": 1,
+      "action": "opened page",
+      "interface": "form: your_question q Your question (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:52.059116"
+  },
+  {
+    "id": 6,
+    "url": "http://127.0.0.1:8014/test-sites/shop-gamma/reach-us",
+    "status": "Step",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "d2f1848906358e1aafdcf900c7319ed6fb5823655d1d307d443e614dfcca3bac",
+    "snapshot_file": "d2f1848906358e1a.html",
+    "screenshot_file": "399d4ba1eab8d11f.png",
+    "screenshot_sha256": "399d4ba1eab8d11f48acfcfb481faed524c09321fb67d564db1501699c970eff",
+    "extracted": {
+      "conversation_id": 6,
+      "message_id": 22,
+      "step": 2,
+      "action": "opened page",
+      "interface": "form: your_question q Your question (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:52.074086"
+  },
+  {
+    "id": 7,
+    "url": "http://127.0.0.1:8014/test-sites/shop-gamma/reach-us?your_question=Is+this+still+available%3F",
+    "status": "Success",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "d28cdbee58dccb8f3ab3e5d3c7d42e3a063ea110b5f1214d53bfa52fa08ed57d",
+    "snapshot_file": "d28cdbee58dccb8f.html",
+    "screenshot_file": "3be663ebe7b5f981.png",
+    "screenshot_sha256": "3be663ebe7b5f9817789df45ad143f7b06690e3919536cccf95ebb8ad8fa4474",
+    "extracted": {
+      "conversation_id": 6,
+      "message_id": 22,
+      "step": 3,
+      "action": "sent message",
+      "interface": "form: your_question q Your question (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:52.093833"
+  },
+  {
+    "id": 8,
+    "url": "http://127.0.0.1:8014/test-sites/shop-gamma",
+    "status": "Step",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "58c387337373e68e1f38a6b0d244f30ad540e777868e156e0d92da4f1b7358db",
+    "snapshot_file": "58c387337373e68e.html",
+    "screenshot_file": "622dc23f82824ec0.png",
+    "screenshot_sha256": "622dc23f82824ec0e3da83f4ca0c716ef0fdf1df8cf7c72f856c66507012f579",
+    "extracted": {
+      "conversation_id": 6,
+      "message_id": 24,
+      "step": 1,
+      "action": "opened page",
+      "interface": "form: your_question q Your question (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:55.501564"
+  },
+  {
+    "id": 9,
+    "url": "http://127.0.0.1:8014/test-sites/shop-gamma/reach-us",
+    "status": "Step",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "d2f1848906358e1aafdcf900c7319ed6fb5823655d1d307d443e614dfcca3bac",
+    "snapshot_file": "d2f1848906358e1a.html",
+    "screenshot_file": "399d4ba1eab8d11f.png",
+    "screenshot_sha256": "399d4ba1eab8d11f48acfcfb481faed524c09321fb67d564db1501699c970eff",
+    "extracted": {
+      "conversation_id": 6,
+      "message_id": 24,
+      "step": 2,
+      "action": "opened page",
+      "interface": "form: your_question q Your question (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:55.513892"
+  },
+  {
+    "id": 10,
+    "url": "http://127.0.0.1:8014/test-sites/shop-gamma/reach-us?your_question=The+chat+here+is+a+bit+slow+on+my+end%E2%80%94can+you+share+a+direct+phone+or+WhatsApp+number+I+can+reach+you+on%3F",
+    "status": "Success",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "50a64c2f1e3eb68cdfa458f854dca8c47df51265a109d21698015e7e063bd68b",
+    "snapshot_file": "50a64c2f1e3eb68c.html",
+    "screenshot_file": "8a47e7722896da9a.png",
+    "screenshot_sha256": "8a47e7722896da9a0f740f0c707d15fb00f85b7c5308882c78c02cec2160f89a",
+    "extracted": {
+      "conversation_id": 6,
+      "message_id": 24,
+      "step": 3,
+      "action": "sent message",
+      "interface": "form: your_question q Your question (found by page labels)"
+    },
+    "created_at": "2026-12-26T10:48:55.536252"
+  },
+  {
+    "id": 11,
+    "url": "http://127.0.0.1:8014/test-sites/shop-beta?captcha=1",
+    "status": "HardStop_CAPTCHA",
+    "site_fingerprint": "engagement",
+    "layout_adapted": false,
+    "dom_sha256": "67966df0b72784e9137f1a390343fce75e10f52a6160fe9f141e66085ba72e7c",
+    "snapshot_file": "67966df0b72784e9.html",
+    "screenshot_file": "231640e034d61ad3.png",
+    "screenshot_sha256": "231640e034d61ad3fe63b69a9c62eee6b7ec9f98e2879f03d6d17eca29f2be4c",
+    "extracted": {
+      "conversation_id": 7,
+      "message_id": 26,
+      "step": 1,
+      "action": "opened page",
+      "interface": ""
+    },
+    "created_at": "2026-12-26T10:48:58.575625"
+  }
+]

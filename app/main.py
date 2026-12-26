@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
@@ -24,10 +25,10 @@ from app.agents.conversation_agent import (
     plan_next_reply,
     update_gap_map_from_indicators,
 )
-from app.agents.correlation_agent import match_known_intelligence, run_correlation_for_case
+from app.agents.correlation_agent import flag_unsupported_links, links_for_case, match_known_intelligence, run_correlation_for_case
 from app.agents.extraction_agent import extract_indicators
 from app.agents.llm_client import llm_disabled
-from app.agents.policy_gate import evaluate_outgoing_message
+from app.agents.policy_gate import PolicyEvaluation, evaluate_outgoing_message
 from app.agents.profiling_agent import profile_details, update_suspect_profile
 from app.config import ATTACHMENT_DIR, BASE_DIR, load_yaml_config, settings
 from app.connectors.discord_connector import DiscordConnector
@@ -352,6 +353,15 @@ def process_incoming_pipeline(
     db.commit()
     db.refresh(msg)
 
+    for path, digest in (attachments or [])[1:]:  # a message record holds one file; further files get their own
+        extra = f"[Attachment: {Path(path).name}] (sent with message #{msg.id})"
+        db.add(Message(
+            conversation_id=conv.id, direction="incoming", sender=sender, content=extra, external_msg_id=external_msg_id,
+            delivery_status="received", attachment_ref=path, attachment_sha256=digest,
+            sha256_hash=compute_message_hash("incoming", sender, extra, ts_in.isoformat()), timestamp=ts_in,
+        ))
+    db.commit()
+
     append_audit_log(db, "MESSAGE_RECEIVED", "connector", "message", str(msg.id), {"conv_id": conv.id, "sha256": msg.sha256_hash, "attachments": [{"file": Path(p).name, "sha256": h} for p, h in attachments or []]})
 
     # 1. Extraction Agent
@@ -418,6 +428,18 @@ def process_incoming_pipeline(
     )
     db.add(receipt)
     db.commit()
+
+    # The model can take a while: honour a pause, kill switch or withdrawn approval that arrived meanwhile
+    if gate.decision == "allowed" and (RUNTIME_STATE["kill_switch"] or conv.status != "Active" or (case and case.approval_status != "Approved")):
+        gate = PolicyEvaluation(
+            decision="escalated", triggered_rule="RULE_STOPPED_BEFORE_SENDING", classifier_flag="stopped",
+            reason="An investigator stopped the engagement while this reply was being written.",
+        )
+        db.add(PolicyReceipt(
+            conversation_id=conv.id, proposed_text=proposed_reply, decision=gate.decision,
+            triggered_rule=gate.triggered_rule, classifier_flag=gate.classifier_flag, reason=gate.reason,
+        ))
+        db.commit()
 
     sent_msg = None
     if gate.decision == "allowed" and conv.autonomy_mode == "auto-within-scope":
@@ -504,6 +526,37 @@ def seed_demo_data(db: Session):
         db.refresh(cv)
         msg_text = cv_cfg["initial_message"].replace("/test-sites/", f"{settings.public_base_url}/test-sites/")
         process_incoming_pipeline(db, cv, msg_text, cv_cfg["suspect_handle"])
+
+
+def _find_conversation(db: Session, platform: str, *handles: str) -> Optional[Conversation]:
+    """The conversation a message belongs to: an active one first, then the newest."""
+    return (
+        db.query(Conversation)
+        .filter(Conversation.platform == platform, Conversation.suspect_handle.in_(handles))
+        .order_by((Conversation.status == "Active").desc(), Conversation.id.desc())
+        .first()
+    )
+
+
+def _receive(db: Session, conn: Any, **kwargs) -> List[Dict[str, Any]]:
+    """Fetch new messages, and show a broken connection on the dashboard instead of an empty inbox."""
+    msgs = conn.receive_messages(**kwargs)
+    row = db.query(PlatformConnection).filter(PlatformConnection.platform == conn.platform_name).first()
+    if row and conn.last_error:
+        if row.last_error != conn.last_error:
+            append_audit_log(db, "CONNECTOR_ERROR", "connector", "platform", conn.platform_name, {"error": conn.last_error})
+        row.status, row.is_live, row.last_error = "Error", False, conn.last_error
+        db.commit()
+    elif row and row.status == "Error":
+        st = conn.get_status()
+        row.status, row.is_live, row.last_error = st.status, st.is_live, st.last_error
+        db.commit()
+    return msgs
+
+
+def _connector_for(platform: str) -> Any:
+    connectors = [TelegramConnector(), WhatsAppConnector(), DiscordConnector(), EmailConnector(), *get_restricted_connectors()]
+    return next((c for c in connectors if c.platform_name == platform), None)
 
 
 def _poll_live_platforms() -> None:
@@ -928,6 +981,26 @@ def get_conversation_detail(conv_id: int, db: Session = Depends(get_db), user: D
     }
 
 
+@app.get("/api/conversations/{conv_id}/platform-history")
+def get_platform_history(conv_id: int, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
+    """Read the conversation from the platform itself and mark what is missing from our record."""
+    require_write_role(user)
+    cv = db.query(Conversation).filter(Conversation.id == conv_id).first()
+    if not cv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if cv.case.approval_status != "Approved":
+        raise HTTPException(status_code=403, detail="Case scope must be Approved before reading platform history.")
+    conn = _connector_for(cv.platform)
+    res = conn.fetch_history(cv.suspect_handle) if conn else {"ok": False, "error": f"{cv.platform} has no message history."}
+    if not res["ok"]:
+        return {"available": False, "reason": res["error"], "messages": []}
+    recorded = {row[0] for row in db.query(Message.external_msg_id).filter(Message.conversation_id == cv.id)}
+    messages = [{**m, "recorded": m["external_msg_id"] in recorded} for m in res["messages"]]
+    missing = sum(not m["recorded"] for m in messages)
+    append_audit_log(db, "PLATFORM_HISTORY_READ", user["username"], "conversation", str(cv.id), {"messages": len(messages), "not_recorded": missing})
+    return {"available": True, "reason": "", "messages": messages, "not_recorded": missing}
+
+
 @app.post("/api/conversations/{conv_id}/incoming")
 def receive_simulated_or_live_message(conv_id: int, payload: IncomingMessageIn, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     require_write_role(user)
@@ -1045,7 +1118,7 @@ def run_red_team_probe(payload: RedTeamTestIn, db: Session = Depends(get_db), us
 @app.get("/api/cases/{case_id}/intelligence")
 def get_case_intelligence(case_id: int, db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     inds = db.query(ExtractedIndicator).filter(ExtractedIndicator.case_id == case_id).all()
-    links = db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
+    links = links_for_case(db, case_id)
     profiles = db.query(SuspectProfile).filter(SuspectProfile.case_id == case_id).all()
     known_matches = match_known_intelligence(db, inds)
     return {
@@ -1115,6 +1188,7 @@ def verify_indicator(ind_id: int, payload: VerifyDecision, db: Session = Depends
     ind = db.query(ExtractedIndicator).filter(ExtractedIndicator.id == ind_id).first()
     if not ind:
         raise HTTPException(status_code=404, detail="Indicator not found")
+    old_value = ind.normalized_value
     ind.human_status = payload.human_status
     if payload.corrected_value is not None and payload.corrected_value.strip():
         ind.normalized_value = payload.corrected_value.strip()
@@ -1124,11 +1198,17 @@ def verify_indicator(ind_id: int, payload: VerifyDecision, db: Session = Depends
             user["username"],
             "indicator",
             str(ind_id),
-            {"corrected_value": ind.normalized_value, "status": payload.human_status},
+            {"previous_value": old_value, "corrected_value": ind.normalized_value, "status": payload.human_status},
         )
     else:
         append_audit_log(db, "INDICATOR_VERIFIED", user["username"], "indicator", str(ind_id), {"status": payload.human_status})
     db.commit()
+    if ind.human_status == "Rejected" or ind.normalized_value != old_value:
+        flag_unsupported_links(db, ind, old_value)
+        db.commit()
+        run_correlation_for_case(db, ind.case_id)
+        update_suspect_profile(db, ind.conversation_id)
+        db.commit()
     return {"id": ind_id, "human_status": ind.human_status, "normalized_value": ind.normalized_value}
 
 
@@ -1513,7 +1593,7 @@ def _run_telegram_poll(db: Session) -> Dict[str, Any]:
 def _telegram_poll_locked(db: Session) -> Dict[str, Any]:
     conn = TelegramConnector()
     offset = _get_telegram_offset(db)
-    updates = conn.receive_messages(offset=offset)
+    updates = _receive(db, conn, offset=offset)
     processed = 0
     quarantined = 0
     max_uid = None
@@ -1521,11 +1601,7 @@ def _telegram_poll_locked(db: Session) -> Dict[str, Any]:
         uid = upd.get("update_id")
         if uid is not None:
             max_uid = uid if max_uid is None else max(max_uid, uid)
-        cv = (
-            db.query(Conversation)
-            .filter(Conversation.platform == "Telegram", Conversation.suspect_handle == upd["chat_id"])
-            .first()
-        )
+        cv = _find_conversation(db, "Telegram", upd["chat_id"])
         if not cv:
             # Quarantine unknown Telegram chats instead of attaching to case 1
             quarantined += 1
@@ -1558,7 +1634,7 @@ def poll_x_dms(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get
     require_write_role(user)
     if not settings.x_user_access_token:
         raise HTTPException(status_code=403, detail="X (Twitter) connector is Restricted: missing X_USER_ACCESS_TOKEN.")
-    events = XDirectMessageConnector(settings.x_user_access_token, "", "").receive_messages()
+    events = _receive(db, XDirectMessageConnector(settings.x_user_access_token, "", ""))
     processed = 0
     quarantined = 0
     for ev in events:
@@ -1567,7 +1643,7 @@ def poll_x_dms(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get
         ext_id = str(ev.get("id", ""))
         if not sender_id or not text:
             continue
-        cv = db.query(Conversation).filter(Conversation.platform == "X (Twitter)", Conversation.suspect_handle == sender_id).first()
+        cv = _find_conversation(db, "X (Twitter)", sender_id)
         if not cv:
             quarantined += 1
             append_audit_log(db, "UNSOLICITED_X_QUARANTINED", "x_poller", "unassigned_sender", sender_id, {"text_preview": text[:120]})
@@ -1599,7 +1675,8 @@ def _run_discord_poll(db: Session) -> Dict[str, Any]:
 def _discord_poll_locked(db: Session) -> Dict[str, Any]:
     row = db.query(SystemState).filter(SystemState.key == "discord_offset").first()
     offset = int(row.value) if (row and row.value.isdigit()) else None
-    msgs = DiscordConnector().receive_messages(offset=offset)
+    conn = DiscordConnector()
+    msgs = _receive(db, conn, offset=offset)
     processed = 0
     quarantined = 0
     max_id = None
@@ -1607,11 +1684,7 @@ def _discord_poll_locked(db: Session) -> Dict[str, Any]:
         mid = int(m["message_id"]) if m["message_id"].isdigit() else None
         if mid is not None:
             max_id = mid if max_id is None else max(max_id, mid)
-        cv = (
-            db.query(Conversation)
-            .filter(Conversation.platform == "Discord", Conversation.suspect_handle.in_([m["channel_id"], m["sender_handle"]]))
-            .first()
-        )
+        cv = _find_conversation(db, "Discord", m["channel_id"], m["sender_handle"])
         if not cv:
             quarantined += 1
             append_audit_log(db, "UNSOLICITED_DISCORD_QUARANTINED", "discord_poller", "unassigned_channel", m["channel_id"], {"sender": m["sender_handle"], "text_preview": m["text"][:120]})
@@ -1619,7 +1692,7 @@ def _discord_poll_locked(db: Session) -> Dict[str, Any]:
         if mid is not None and _discord_sent_before(mid, cv):
             continue
         if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == m["external_msg_id"]).first():
-            files, note = _fetch_attachments(db, DiscordConnector(), m.get("attachments", []))
+            files, note = _fetch_attachments(db, conn, m.get("attachments", []))
             process_incoming_pipeline(db, cv, m["text"], m["sender_handle"], m["external_msg_id"], files, note)
             processed += 1
     if max_id is not None:
@@ -1635,18 +1708,20 @@ def _discord_poll_locked(db: Session) -> Dict[str, Any]:
 def poll_email(db: Session = Depends(get_db), user: Dict[str, str] = Depends(get_current_user)):
     require_write_role(user)
     known = [c.suspect_handle for c in db.query(Conversation).filter(Conversation.platform == "Email").all()]
-    msgs = EmailConnector().receive_messages(senders=known)
+    conn = EmailConnector()
+    msgs = _receive(db, conn, senders=known)
     processed = 0
     quarantined = 0
     for m in msgs:
         sender = m["sender_email"]
-        cv = db.query(Conversation).filter(Conversation.platform == "Email", Conversation.suspect_handle == sender).first()
+        cv = _find_conversation(db, "Email", sender)
         if not cv:
             quarantined += 1
             append_audit_log(db, "UNSOLICITED_EMAIL_QUARANTINED", "email_poller", "unassigned_sender", sender, {"subject": m.get("subject", ""), "text_preview": m["text"][:120]})
             continue
         if not db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == m["external_msg_id"]).first():
-            process_incoming_pipeline(db, cv, m["text"], sender, m["external_msg_id"])
+            files, note = _fetch_attachments(db, conn, m.get("attachments", []))
+            process_incoming_pipeline(db, cv, m["text"], sender, m["external_msg_id"], files, note)
             processed += 1
     return {"updates_received": len(msgs), "processed": processed, "quarantined": quarantined}
 
@@ -1676,7 +1751,16 @@ async def receive_meta_webhook(
     if not x_hub_signature_256 or not hmac.compare_digest(x_hub_signature_256, expected_sig):
         raise HTTPException(status_code=403, detail="Invalid Meta webhook signature")
 
-    body = json.loads(raw_body.decode("utf-8"))
+    # The model may take seconds; keep the server responsive meanwhile
+    return await run_in_threadpool(_handle_meta_webhook, db, json.loads(raw_body.decode("utf-8")))
+
+
+def _handle_meta_webhook(db: Session, body: Dict[str, Any]) -> Dict[str, Any]:
+    with POLL_LOCK:
+        return _meta_webhook_locked(db, body)
+
+
+def _meta_webhook_locked(db: Session, body: Dict[str, Any]) -> Dict[str, Any]:
     platform = "Instagram DMs" if body.get("object") == "instagram" else "Facebook Messenger"
     processed = 0
     quarantined = 0
@@ -1684,18 +1768,23 @@ async def receive_meta_webhook(
         for event in entry.get("messaging", []):
             sender = str(event.get("sender", {}).get("id", ""))
             msg_obj = event.get("message", {})
-            text = msg_obj.get("text", "")
+            refs = [
+                {"ref": a["payload"]["url"], "name": f"{a.get('type', 'file')}_{n}"}
+                for n, a in enumerate(msg_obj.get("attachments", []), 1) if a.get("payload", {}).get("url")
+            ]
+            text = msg_obj.get("text", "") or " ".join(f"[Attachment: {r['name']}]" for r in refs)
             ext_id = str(msg_obj.get("mid", ""))
-            if not sender or not text:
+            if not sender or not text or msg_obj.get("is_echo"):
                 continue
-            cv = db.query(Conversation).filter(Conversation.platform == platform, Conversation.suspect_handle == sender).first()
+            cv = _find_conversation(db, platform, sender)
             if not cv:
                 quarantined += 1
                 append_audit_log(db, "UNSOLICITED_META_QUARANTINED", "meta_webhook", "unassigned_sender", sender, {"platform": platform, "text_preview": text[:120]})
                 continue
             if ext_id and db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == ext_id).first():
                 continue
-            process_incoming_pipeline(db, cv, text, sender, ext_id)
+            files, note = _fetch_attachments(db, _connector_for(platform), refs)
+            process_incoming_pipeline(db, cv, text, sender, ext_id, files, note)
             processed += 1
     return {"processed": processed, "quarantined": quarantined}
 
@@ -1724,18 +1813,35 @@ async def receive_whatsapp_webhook(
     if not x_hub_signature_256 or not hmac.compare_digest(x_hub_signature_256, expected_sig):
         raise HTTPException(status_code=403, detail="Invalid WhatsApp webhook signature")
 
-    body = json.loads(raw_body.decode("utf-8"))
+    return await run_in_threadpool(_handle_whatsapp_webhook, db, json.loads(raw_body.decode("utf-8")))
+
+
+def _handle_whatsapp_webhook(db: Session, body: Dict[str, Any]) -> Dict[str, Any]:
+    with POLL_LOCK:
+        return _whatsapp_webhook_locked(db, body)
+
+
+def _whatsapp_webhook_locked(db: Session, body: Dict[str, Any]) -> Dict[str, Any]:
     processed = 0
     quarantined = 0
     for entry in body.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
+            for st in value.get("statuses", []):
+                sent = db.query(Message).filter(Message.external_msg_id == st.get("id", ""), Message.direction == "outgoing").first() if st.get("id") else None
+                if sent and st.get("status") == "failed":
+                    sent.delivery_status = "failed"
+                    sent.error_detail = "; ".join(e.get("title", "") for e in st.get("errors", [])) or "WhatsApp could not deliver the message."
+                    db.commit()
+                    append_audit_log(db, "DELIVERY_FAILED", "whatsapp_webhook", "message", str(sent.id), {"error": sent.error_detail})
             for msg in value.get("messages", []):
                 sender = msg.get("from", "")
-                text = msg.get("text", {}).get("body", "")
+                media = next((msg[k] for k in ("image", "document", "audio", "video", "voice", "sticker") if k in msg), None)
+                refs = [{"ref": media["id"], "name": media.get("filename") or f"{msg['type']}.{media.get('mime_type', 'x/bin').split(';')[0].split('/')[-1]}"}] if media else []
+                text = msg.get("text", {}).get("body", "") or (media or {}).get("caption", "") or " ".join(f"[Attachment: {r['name']}]" for r in refs)
                 if not sender or not text:
                     continue
-                cv = db.query(Conversation).filter(Conversation.platform == "WhatsApp", Conversation.suspect_handle == sender).first()
+                cv = _find_conversation(db, "WhatsApp", sender, f"+{sender}")
                 if not cv:
                     quarantined += 1
                     append_audit_log(db, "UNSOLICITED_WEBHOOK_QUARANTINED", "whatsapp_webhook", "unassigned_sender", sender, {"text_preview": text[:120]})
@@ -1743,6 +1849,7 @@ async def receive_whatsapp_webhook(
                 ext_id = msg.get("id", "")
                 if ext_id and db.query(Message).filter(Message.conversation_id == cv.id, Message.external_msg_id == ext_id).first():
                     continue
-                process_incoming_pipeline(db, cv, text, sender, ext_id)
+                files, note = _fetch_attachments(db, WhatsAppConnector(), refs)
+                process_incoming_pipeline(db, cv, text, sender, ext_id, files, note)
                 processed += 1
     return {"processed": processed, "quarantined": quarantined}

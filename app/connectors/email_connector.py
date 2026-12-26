@@ -30,6 +30,7 @@ class EmailConnector(PlatformConnector):
         self.smtp_host = (smtp_host if smtp_host is not None else settings.email_smtp_host or _EM_CFG.get("smtp_host", "smtp.gmail.com")).strip()
         self.smtp_port = int(smtp_port if smtp_port is not None else settings.email_smtp_port or _EM_CFG.get("smtp_port", 587))
         self.timeout = float(_EM_CFG.get("timeout_seconds", 10.0))
+        self._files: Dict[str, bytes] = {}  # attachments of the mail fetched by this instance
 
     def authenticate(self) -> ConnectorStatus:
         return self.get_status()
@@ -109,7 +110,15 @@ class EmailConnector(PlatformConnector):
                         payload = parsed.get_payload(decode=True)
                         if payload:
                             body = payload.decode(parsed.get_content_charset() or "utf-8", errors="replace")
+                    files = []
+                    for part in parsed.walk():
+                        data = part.get_payload(decode=True) if part.get_filename() else None
+                        if data:
+                            ref = f"{msg_id}#{len(files)}"
+                            self._files[ref] = data
+                            files.append({"ref": ref, "name": part.get_filename()})
                     full_text = f"[{subject}] {body}".strip() if subject else body.strip()
+                    full_text = full_text or " ".join(f"[Attachment: {f['name']}]" for f in files)
                     if full_text:
                         results.append(
                             {
@@ -117,9 +126,11 @@ class EmailConnector(PlatformConnector):
                                 "external_msg_id": msg_id,
                                 "subject": subject,
                                 "text": full_text,
+                                "attachments": files,
                             }
                         )
-        except Exception:
+        except Exception as exc:
+            self.last_error = f"Could not read the mailbox: {type(exc).__name__}"
             return []
         return results
 
@@ -142,11 +153,32 @@ class EmailConnector(PlatformConnector):
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    def fetch_history(self, conversation_id: str) -> List[Dict[str, Any]]:
-        return []
+    def fetch_history(self, conversation_id: str) -> Dict[str, Any]:
+        """Latest 20 inbox messages from this contact (headers only)."""
+        if not self.email_address or not self.app_password:
+            return {"ok": False, "error": "Email is not configured."}
+        if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+", conversation_id):
+            return {"ok": False, "error": "Contact is not a valid email address."}
+        try:
+            out = []
+            with imaplib.IMAP4_SSL(self.imap_host, timeout=self.timeout) as imap:
+                imap.login(self.email_address, self.app_password)
+                imap.select("INBOX", readonly=True)
+                _, data = imap.search(None, "FROM", f'"{conversation_id}"')
+                for num in (data[0].split() if data and data[0] else [])[-20:]:
+                    _, got = imap.fetch(num, "(BODY.PEEK[HEADER])")
+                    head = email.message_from_bytes(got[0][1])
+                    out.append({
+                        "external_msg_id": (head.get("Message-ID") or num.decode()).strip(), "sender": conversation_id,
+                        "text": head.get("Subject", ""), "timestamp": head.get("Date", ""),
+                    })
+            return {"ok": True, "messages": out}
+        except Exception as exc:
+            return {"ok": False, "error": type(exc).__name__}
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"ok": False, "error": f"{self.platform_name} attachments are not implemented"}
+        data = self._files.pop(attachment_ref, None)
+        return {"ok": True, "data": data} if data else {"ok": False, "error": "Attachment is no longer available"}
 
     def report_limits(self) -> str:
         return "Requires IMAP enabled and an App Password (e.g., Google App Password for Gmail)."

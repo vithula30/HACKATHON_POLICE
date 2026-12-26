@@ -1,7 +1,9 @@
 import hashlib
 import hmac
 import json
+import threading
 from datetime import datetime, timezone
+from functools import wraps
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
@@ -10,6 +12,15 @@ from app.database import AuditLog, Message
 
 
 GENESIS_HASH = "0" * 64
+_CHAIN_LOCK = threading.RLock()  # the poller and API requests share one chain and one anchor
+
+
+def _locked(func):
+    @wraps(func)
+    def inner(*args, **kwargs):
+        with _CHAIN_LOCK:
+            return func(*args, **kwargs)
+    return inner
 
 
 def compute_entry_hash(seq: int, action_type: str, actor: str, entity_type: str, entity_id: str, payload_json: str, prev_hash: str) -> str:
@@ -48,6 +59,7 @@ def _write_anchor(count: int, head_seq: int, head_hash: str) -> None:
     AUDIT_BACKUP_ANCHOR_PATH.write_text(raw, encoding="utf-8")
 
 
+@_locked
 def append_audit_log(
     db: Session,
     action_type: str,
@@ -91,6 +103,7 @@ def append_audit_log(
     return entry
 
 
+@_locked
 def verify_audit_chain(db: Session) -> Dict[str, Any]:
     entries: List[AuditLog] = db.query(AuditLog).order_by(AuditLog.seq.asc()).all()
     messages: List[Message] = db.query(Message).order_by(Message.id.asc()).all()

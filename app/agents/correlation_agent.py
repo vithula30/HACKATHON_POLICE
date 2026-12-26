@@ -1,6 +1,7 @@
 import json
 from typing import List, Dict
 from rapidfuzz import fuzz
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.agents.extraction_agent import extract_indicators
@@ -18,7 +19,7 @@ def match_known_intelligence(db: Session, indicators: List[ExtractedIndicator]) 
     """Compare extracted indicators with identifiers investigators already recorded on any case."""
     known: Dict[tuple, List[str]] = {}
     for case in db.query(Case).all():
-        text = " \n ".join(_flatten(json.loads(case.known_identifiers_json or "{}")))
+        text = " \n ".join(flatten_values(json.loads(case.known_identifiers_json or "{}")))
         with llm_disabled():
             for item in extract_indicators(text):
                 known.setdefault((item.indicator_type, item.normalized_value.lower()), []).append(case.case_ref)
@@ -32,24 +33,63 @@ def match_known_intelligence(db: Session, indicators: List[ExtractedIndicator]) 
     ]
 
 
-def _flatten(value) -> List[str]:
+def flatten_values(value) -> List[str]:
     if isinstance(value, dict):
         value = list(value.values())
     if isinstance(value, list):
-        return [s for v in value for s in _flatten(v)]
+        return [s for v in value for s in flatten_values(v)]
     return [str(value)] if value else []
+
+
+def links_for_case(db: Session, case_id: int) -> List[CorrelationLink]:
+    """Links found from this case, plus links another case found to this one."""
+    ids = [row[0] for row in db.query(Conversation.id).filter(Conversation.case_id == case_id)]
+    return (
+        db.query(CorrelationLink)
+        .filter(or_(
+            CorrelationLink.case_id == case_id,
+            CorrelationLink.source_conversation_id.in_(ids),
+            CorrelationLink.target_conversation_id.in_(ids),
+        ))
+        .order_by(CorrelationLink.id.asc())
+        .all()
+    )
+
+
+def flag_unsupported_links(db: Session, indicator: ExtractedIndicator, old_value: str) -> None:
+    """A rejected or corrected indicator no longer supports its links, so a human has to look again."""
+    still_there = (
+        db.query(ExtractedIndicator)
+        .filter(
+            ExtractedIndicator.conversation_id == indicator.conversation_id,
+            ExtractedIndicator.indicator_type == indicator.indicator_type,
+            ExtractedIndicator.normalized_value == old_value,
+            ExtractedIndicator.human_status != "Rejected",
+        )
+        .first()
+    )
+    if still_there:
+        return
+    for link in db.query(CorrelationLink).filter(
+        CorrelationLink.shared_indicator == f"{indicator.indicator_type}: {old_value}",
+        or_(CorrelationLink.source_conversation_id == indicator.conversation_id, CorrelationLink.target_conversation_id == indicator.conversation_id),
+    ):
+        link.human_status = "Needs Review"
+        note = " [Supporting indicator was rejected or corrected.]"
+        if note not in link.evidence_summary:
+            link.evidence_summary += note
 
 
 def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]:
     """Compare indicators and narratives across conversations/cases with confidence tiers."""
     case_indicators = (
         db.query(ExtractedIndicator)
-        .filter(ExtractedIndicator.case_id == case_id)
+        .filter(ExtractedIndicator.case_id == case_id, ExtractedIndicator.human_status != "Rejected")
         .all()
     )
     all_other_indicators = (
         db.query(ExtractedIndicator)
-        .filter(ExtractedIndicator.conversation_id.isnot(None))
+        .filter(ExtractedIndicator.human_status != "Rejected")
         .all()
     )
 
@@ -60,7 +100,7 @@ def run_correlation_for_case(db: Session, case_id: int) -> List[CorrelationLink]
             link.tier,
             "" if link.tier == "Tier 3" else link.shared_indicator,
         )
-        for link in db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
+        for link in links_for_case(db, case_id)
     }
 
     conv_map: Dict[int, Conversation] = {

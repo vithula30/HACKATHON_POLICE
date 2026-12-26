@@ -82,6 +82,7 @@ class DiscordConnector(PlatformConnector):
                 timeout=self.timeout,
             )
             if resp.status_code != 200:
+                self.last_error = f"Discord returned HTTP {resp.status_code} when reading the channel."
                 return []
             msgs = resp.json()
             results = []
@@ -105,7 +106,8 @@ class DiscordConnector(PlatformConnector):
                     }
                 )
             return results
-        except Exception:
+        except Exception as exc:
+            self.last_error = f"Could not read Discord: {type(exc).__name__}"
             return []
 
     def send_message(self, recipient_id: str, text: str) -> Dict[str, Any]:
@@ -128,8 +130,25 @@ class DiscordConnector(PlatformConnector):
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    def fetch_history(self, conversation_id: str) -> List[Dict[str, Any]]:
-        return self.receive_messages()
+    def fetch_history(self, conversation_id: str) -> Dict[str, Any]:
+        """Latest 50 messages of the channel, including the bot's own."""
+        channel = conversation_id if conversation_id.isdigit() else self.channel_id
+        if not self.bot_token or not channel:
+            return {"ok": False, "error": "Discord is not configured."}
+        try:
+            resp = httpx.get(f"{self.api_base}/channels/{channel}/messages", headers=self._headers(), params={"limit": 50}, timeout=self.timeout)
+            if resp.status_code != 200:
+                return {"ok": False, "error": f"Discord returned HTTP {resp.status_code}"}
+            return {"ok": True, "messages": [
+                {
+                    "external_msg_id": str(m["id"]), "sender": m.get("author", {}).get("username", ""),
+                    "text": m.get("content") or " ".join(f"[Attachment: {a.get('filename', 'file')}]" for a in m.get("attachments", [])),
+                    "timestamp": m.get("timestamp", ""),
+                }
+                for m in reversed(resp.json())
+            ]}
+        except Exception as exc:
+            return {"ok": False, "error": type(exc).__name__}
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
         """Download one received file; only Discord's own CDN hosts are fetched."""

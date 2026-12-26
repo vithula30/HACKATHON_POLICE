@@ -16,6 +16,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from reportlab.lib import colors
 from sqlalchemy.orm import Session
 
+from app.agents.correlation_agent import flatten_values, links_for_case
 from app.agents.llm_client import chat, resolve_backend
 from app.agents.privacy_firewall import redact_for_external_llm
 from app.config import EXPORT_DIR, settings
@@ -76,7 +77,7 @@ def build_consolidated_records(db: Session, case_id: int) -> List[Dict[str, Any]
 
     convs = db.query(Conversation).filter(Conversation.case_id == case_id).all()
     conns = {c.platform: c for c in db.query(PlatformConnection).all()}
-    links = db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
+    links = links_for_case(db, case_id)
 
     rows: List[Dict[str, Any]] = []
     for conv in convs:
@@ -97,13 +98,8 @@ def build_consolidated_records(db: Session, case_id: int) -> List[Dict[str, Any]
         ind_str = " || ".join(f"{i.indicator_type}={i.normalized_value} [{i.classification}] (msg#{i.message_id})" for i in inds)
         ev_refs = " || ".join(f"msg#{m.id}:{m.sha256_hash[:12]}" for m in msgs)
 
-        human_ver_states = [i.human_status for i in inds] + [l.human_status for l in links]
-        if "Accepted" in human_ver_states:
-            hv = "Accepted"
-        elif "Rejected" in human_ver_states and "Pending" not in human_ver_states:
-            hv = "Rejected"
-        else:
-            hv = "Pending"
+        # Accepted or Rejected only when an investigator decided on the whole profile
+        hv = profile.verification_status if profile and profile.verification_status in ("Accepted", "Rejected") else "Pending"
 
         rows.append(
             {
@@ -152,7 +148,7 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
         else []
     )
     inds = db.query(ExtractedIndicator).filter(ExtractedIndicator.case_id == case_id).all()
-    links = db.query(CorrelationLink).filter(CorrelationLink.case_id == case_id).all()
+    links = links_for_case(db, case_id)
     profiles = db.query(SuspectProfile).filter(SuspectProfile.case_id == case_id).all()
     web_captures = db.query(WebInteraction).filter(WebInteraction.case_id == case_id).order_by(WebInteraction.id.asc()).all()
 
@@ -279,6 +275,8 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
             f"<b>Approval:</b> {xml_escape(case.approval_status)} ({xml_escape(case.approved_by or 'Pending')})",
             styles["Normal"],
         ),
+        Paragraph(f"<b>Known Identifiers:</b> {xml_escape(', '.join(flatten_values(json.loads(case.known_identifiers_json or '{}'))) or 'None')}", styles["Normal"]),
+        Paragraph(f"<b>Background:</b> {xml_escape(case.background_notes or 'None')} | <b>Prior Intelligence:</b> {xml_escape(case.prior_intel_refs or 'None')}", styles["Normal"]),
         Paragraph(f"<b>Engagement Objective:</b> {xml_escape(case.engagement_objective)}", styles["Normal"]),
         Paragraph(f"<b>Export Timestamp (UTC):</b> {xml_escape(export_time)}", styles["Normal"]),
         Spacer(1, 12),
@@ -328,6 +326,7 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
                 f"<b>Behavioural Findings:</b> {xml_escape(p.behavioural_findings)}<br/>"
                 f"<b>Contradictions:</b> {xml_escape(contras or 'None')}<br/>"
                 f"<b>AI Assessment:</b> {xml_escape(p.ai_assessment)}<br/>"
+                f"<b>Verification Status:</b> {xml_escape(p.verification_status)}<br/>"
                 f"<b>Investigator Remarks:</b> {xml_escape(p.investigator_remarks or 'Pending review')}",
                 styles["Normal"],
             ))
@@ -366,7 +365,15 @@ def export_case_package(db: Session, case_id: int) -> Dict[str, Any]:
         story.append(Paragraph("None.", styles["Normal"]))
     story.append(Spacer(1, 12))
 
-    story.append(Paragraph("<b>7. Recommended Follow-Ups</b>", styles["Heading2"]))
+    story.append(Paragraph("<b>7. Files, Web Pages and Delivery Problems</b>", styles["Heading2"]))
+    refs = [f"Message #{m.id}: attachment {Path(m.attachment_ref).name}, SHA-256 {m.attachment_sha256}" for m in msgs if m.attachment_ref]
+    refs += [f"Web page {w.url} ({w.status}): DOM SHA-256 {w.dom_sha256}, screenshot {Path(w.screenshot_path).name if w.screenshot_path else 'none'}" for w in web_captures]
+    refs += [f"Message #{m.id} {m.delivery_status}: {m.error_detail}" for m in msgs if m.error_detail]
+    for ref in refs or ["None."]:
+        story.append(Paragraph(f"• {xml_escape(ref)}", cell_style))
+    story.append(Spacer(1, 12))
+
+    story.append(Paragraph("<b>8. Recommended Follow-Ups</b>", styles["Heading2"]))
     followups: List[str] = []
     pending_inds = sum(1 for i in inds if i.human_status == "Pending")
     pending_lnks = sum(1 for l in links if l.human_status == "Pending")

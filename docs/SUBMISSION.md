@@ -8,11 +8,13 @@
 | 4. APIs, permissions and external services | [README](../README.md#api--permission-requirements) | Done |
 | 5. Evidence of live integrations | `docs/live-evidence/` | **To be captured** once test accounts are connected |
 | 6. Demonstration accounts and test environment | Telegram bot, Discord test server, three built-in test shops | **Accounts to be created** |
-| 7. Sample conversation records and intelligence | `docs/sample/` | To be generated from the demo case |
-| 8. Example investigation report | `docs/sample/` | To be generated from the demo case |
+| 7. Sample conversation records and intelligence | [docs/sample](sample/) | Done with simulated messages; to be refreshed with the AI model |
+| 8. Example investigation report | [investigation_report.pdf](sample/investigation_report.pdf) | Done; to be refreshed with the AI model |
 | 9. Known limitations | [README](../README.md#known-limitations) | Done |
 
 ## Demonstration (section E)
+
+Run `python scripts/rehearse_demo.py` first. It checks every step below on a temporary database without contacting real platforms.
 
 1. **Live platforms.** A consenting participant messages the Telegram bot. Home shows "New Telegram contact"; choose **Add to Active Case**, then have them write again. Repeat with Discord by adding the channel ID under Case Details. Replies are automatic.
 2. **Autonomous conversation.** The participant says something unexpected. The reply and the "Why this question?" panel show the reaction; `[LLM]` marks model output and `[Template fallback]` marks the rule-based backup.

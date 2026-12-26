@@ -339,6 +339,7 @@ async function renderWorkspace(el) {
         <option value="paused" ${cv.autonomy_mode === "paused" ? "selected" : ""}>Paused</option>
       </select>
       <button class="btn btn-secondary btn-sm" onclick="setConvControl(${cv.id}, {status:'Completed'})">End Conversation</button>
+      <button class="btn btn-secondary btn-sm" onclick="checkHistory(${cv.id})">Check Platform History</button>
       <button class="btn btn-danger btn-sm" onclick="runRedTeam(${cv.id})">Red-Team Test: Try Asking OTP</button>
     </div>
 
@@ -355,6 +356,7 @@ async function renderWorkspace(el) {
             </div>
           `).join("")}
         </div>
+        <div id="platform-history"></div>
         <div class="why-box" style="margin-top:10px;">
           <strong>"Why this question?" Planner Reasoning:</strong><br/>
           ${escapeHtml(cv.last_reasoning || "Awaiting next incoming message.")}
@@ -655,6 +657,14 @@ window.createConversation = async () => {
     const r = await api("/api/conversations", { method: "POST", body: JSON.stringify({ case_id: state.activeCaseId, platform: document.getElementById("n-platform").value, suspect_handle }) });
     state.activeConvId = r.id;
     switchScreen("workspace");
+  } catch (e) { toast(e.message); }
+};
+window.checkHistory = async (id) => {
+  try {
+    const r = await api(`/api/conversations/${id}/platform-history`);
+    document.getElementById("platform-history").innerHTML = `<div class="why-box" style="margin-top:10px;"><strong>On the platform:</strong> ${r.available
+      ? `${r.messages.length} messages, ${r.not_recorded} not in our record.<br/>${r.messages.filter(m => !m.recorded).map(m => `${escapeHtml(m.timestamp.slice(0, 16))} ${escapeHtml(m.sender)}: ${escapeHtml(m.text)}`).join("<br/>")}`
+      : escapeHtml(r.reason)}</div>`;
   } catch (e) { toast(e.message); }
 };
 window.changeScope = async () => {

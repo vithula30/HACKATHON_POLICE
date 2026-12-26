@@ -1,4 +1,5 @@
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 import httpx
 
 from app.config import load_yaml_config, settings
@@ -6,6 +7,15 @@ from app.connectors.base import ConnectorStatus, PlatformConnector
 
 
 _WA_CFG = load_yaml_config("platforms.yaml").get("whatsapp", {})
+
+
+META_MEDIA_HOSTS = ("fbsbx.com", "fbcdn.net", "cdninstagram.com", "whatsapp.net")
+
+
+def is_meta_media_url(url: str) -> bool:
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    return parsed.scheme == "https" and any(host == h or host.endswith("." + h) for h in META_MEDIA_HOSTS)
 
 
 class WhatsAppConnector(PlatformConnector):
@@ -97,11 +107,23 @@ class WhatsAppConnector(PlatformConnector):
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    def fetch_history(self, conversation_id: str) -> List[Dict[str, Any]]:
-        return []
+    def fetch_history(self, conversation_id: str) -> Dict[str, Any]:
+        return {"ok": False, "error": "The WhatsApp Cloud API has no message history; messages arrive by webhook only."}
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
-        return {"ok": False, "error": f"{self.platform_name} attachments are not implemented"}
+        """Download received media: look up its address by media ID, then fetch it with the same token."""
+        if not self.access_token:
+            return {"ok": False, "error": "Missing WhatsApp Cloud API credentials"}
+        headers = {"Authorization": f"Bearer {self.access_token}"}
+        try:
+            url = httpx.get(f"{self.graph_base}/{attachment_ref}", headers=headers, timeout=self.timeout).json().get("url", "")
+            if not is_meta_media_url(url):
+                return {"ok": False, "error": "No valid Meta media address returned"}
+            resp = httpx.get(url, headers=headers, timeout=30.0)
+            resp.raise_for_status()
+            return {"ok": True, "data": resp.content}
+        except Exception as exc:
+            return {"ok": False, "error": type(exc).__name__}
 
     def report_limits(self) -> str:
         return "24-hour customer service window applies; outbound initiation outside 24h requires approved Meta message templates."

@@ -70,9 +70,13 @@ class TelegramConnector(PlatformConnector):
         params = {"timeout": 1}
         if offset is not None:
             params["offset"] = offset
-        resp = httpx.get(f"{self.base_url}/getUpdates", params=params, timeout=self.timeout)
-        data = resp.json()
+        try:
+            data = httpx.get(f"{self.base_url}/getUpdates", params=params, timeout=self.timeout).json()
+        except Exception as exc:
+            self.last_error = f"Could not read Telegram: {type(exc).__name__}"
+            return []
         if not data.get("ok"):
+            self.last_error = f"Telegram refused the request: {data.get('description', 'unknown error')}"
             return []
         results = []
         for upd in data.get("result", []):
@@ -117,8 +121,8 @@ class TelegramConnector(PlatformConnector):
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    def fetch_history(self, conversation_id: str) -> List[Dict[str, Any]]:
-        return []  # Telegram Bot API only delivers updates via webhook/getUpdates
+    def fetch_history(self, conversation_id: str) -> Dict[str, Any]:
+        return {"ok": False, "error": "Telegram bots cannot read past messages; only new ones are delivered."}
 
     def handle_attachment(self, attachment_ref: str) -> Dict[str, Any]:
         """Download one received file by its file_id."""

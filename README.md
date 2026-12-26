@@ -10,7 +10,8 @@ Built for the **Agentic AI-Powered Interactive Honeypots for Cybercrime Suspect 
 - **Explainable Correlation (Tier 1–3):** Generates link cards with source quotes and **plausible innocent explanations**; never auto-merges identities.
 - **Tamper-Evident Evidence Chain & Exports:** Immutable original messages (timestamped SHA-256) separated from AI annotations, mandatory HMAC-sealed hash-chained `AuditLog` with external signed anchor (`data/audit_anchor.json`) to catch row deletions, case-scoped audit/web-capture/PDF/CSV/XLSX/BSA-Section-63 ZIP exports with signed `manifest.json`, and `scripts/verify_package.py` (which rejects unlisted or modified files).
 - **Web Agent & Platform Connectors:**
-  - **Attachments:** Telegram and Discord files are downloaded, hashed and included in exports. Other platforms report attachments as not implemented.
+  - **Attachments:** Telegram and Discord files are downloaded, hashed and included in exports. WhatsApp, Messenger, Instagram and email attachments are implemented but untested live. X attachments are not implemented.
+  - **Platform history:** **Check Platform History** in the workspace reads the conversation from the platform and lists anything missing from the record. Telegram bots and the WhatsApp Cloud API offer no history.
   - **Telegram, Discord & Email:** Official Telegram Bot API (with persisted `SystemState` offset and background polling), Discord Bot REST API v10 (with persisted `discord_offset` and background polling), and IMAP/SMTP Email connector (with quarantine of unknown senders).
   - **Messenger, Instagram DMs & X:** Official Graph/X API connector implementations (**untested** without live App Review / OAuth 2.0 user tokens; honestly marked `Restricted` until tokens are configured in `.env`).
   - **E-Commerce Web Agent:** Requires an approved case, `allowed_domains` allowlist, and blocks internal/private IPs (SSRF protection). Drives a headless browser (Edge, Chrome or Playwright's Chromium). It finds the chat box or enquiry form from the page itself, follows contact links when the landing page has none, reads the reply, and saves a hashed DOM snapshot and screenshot at each step. It hard-stops on CAPTCHA/login walls. Three test shops with different layouts are built in (`/test-sites/shop-alpha`, `shop-beta`, `shop-gamma`).
@@ -42,6 +43,8 @@ Open `http://127.0.0.1:8000` and click **Login** to sign in.
 - **Website agent:** Needs Edge, Chrome or `playwright install chromium`; without one, pages can be read but not messaged. Resources from domains outside the case's approved list are blocked, so a third-party chat widget works only if its domain is approved too. Each message opens a fresh page, so a site that ties a chat to one browser session sees a new visitor each time.
 - **Scripted benchmark:** Replays three fixed scenarios through the rule engine without the LLM. It checks for regressions and does not measure real-world accuracy.
 - **Discord:** One configured channel is polled.
+- **Images:** Stored and hashed as evidence, but text or QR codes inside them are not read.
+- **New contacts:** An unknown account's first message is only previewed under alerts. Once it is added to a case, messages from then on are recorded.
 - **Legal Admissibility:** The exported `section_63_certificate.txt` is a draft template and must be reviewed by legal counsel before court submission.
 
 ## Reset Local Database & Anchors
@@ -53,6 +56,13 @@ python scripts/reset_db.py
 ```powershell
 python scripts/verify_package.py data\exports\<CASE_REF>_<TIMESTAMP>.zip
 ```
+
+## Rehearse the Demonstration
+Runs every step of the required demonstration on a temporary server and database, without contacting any real platform:
+```powershell
+python scripts/rehearse_demo.py
+```
+Add `--llm` to use the configured model, and `--sample` to refresh `docs/sample/`.
 
 ## Run Automated Tests
 ```powershell
