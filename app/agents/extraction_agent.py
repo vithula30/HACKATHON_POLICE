@@ -262,7 +262,8 @@ def extract_indicators(text: str, use_local_model: bool = False) -> List[Extract
 
     # 9. AI Inference: Payment urgency / scam cue
     if re.search(
-        r"\b(registration fee|advance payment|processing fee|booking amount|paise bhejo|pay pannu|anuppu|deposit|task bonus|vip group)\b",
+        r"\b(registration fee|advance payment|processing fee|booking amount|paise bhejo|pay pannu|anuppu|deposit|task bonus|vip group)\b"
+        r"|\b(?:pay|send|transfer|deposit)\b[^.?!\n]{0,30}\b(?:booking|advance|token|deposit|first|upfront)\b",
         text,
         re.I,
     ):

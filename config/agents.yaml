@@ -93,7 +93,7 @@ correlation:
 
 profiling_mo_rules:
   - label: "Fake E-Commerce / Advance Fee"
-    pattern: '\b(product|order|dispatch|delivery|shop|iphone|watch|discount|booking amount)\b'
+    pattern: '\b(product|order|dispatch|delivery|shop|iphone|watch|discount|booking|advance payment)\b'
   - label: "Fake Employment / Recruitment Scam"
     pattern: '\b(job|hiring|hr|salary|interview|registration fee|offer letter|work from home)\b'
   - label: "Task-Based Scam"

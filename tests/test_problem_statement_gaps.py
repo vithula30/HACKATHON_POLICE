@@ -176,3 +176,14 @@ def test_sensitive_case_never_uses_external_llm(monkeypatch):
     monkeypatch.setattr(settings, "local_llm_base_url", "")
     assert llm_client.resolve_backend(use_local_model=True) is None
     assert llm_client.resolve_backend() == (settings.llm_base_url, False)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Yes available, Rs 18000. Pay 2000 booking first", True),
+    ("Send 500 advance to confirm", True),
+    ("I will send you the photos tomorrow", False),
+    ("First tell me which model you want", False),
+])
+def test_plain_english_advance_demand(text, expected):
+    from app.agents.extraction_agent import extract_indicators
+    assert any(i.normalized_value == "advance_fee_or_deposit_demand" for i in extract_indicators(text)) is expected
